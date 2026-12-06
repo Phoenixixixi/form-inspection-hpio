@@ -21,6 +21,11 @@ import {
   Lock,
   LogOut,
   ShieldCheck,
+  Sun,
+  Sunset,
+  Droplets,
+  Image as ImageIcon,
+  AlertTriangle,
 } from 'lucide-react';
 import PrintableQrSticker from '@/components/PrintableQrSticker';
 
@@ -317,11 +322,11 @@ export default function AdminDashboard() {
   // 1. Loading Screen
   if (authStatus === 'checking') {
     return (
-      <div className="min-h-screen bg-[#F4F4F5] flex items-center justify-center p-4">
-        <div className="brutal-card p-6 bg-white max-w-sm w-full text-center space-y-3">
-          <div className="w-10 h-10 border-4 border-black border-t-red-600 rounded-full animate-spin mx-auto" />
-          <h2 className="font-black text-sm uppercase text-black">Memeriksa Akses Admin...</h2>
-          <p className="text-xs text-gray-500 font-medium">Memverifikasi otentikasi administrator stasiun HPIO</p>
+      <div className="min-h-screen bg-[#F0F2F5] flex items-center justify-center p-4">
+        <div className="astryx-card p-6 max-w-sm w-full text-center space-y-3 animate-astryx-in">
+          <div className="w-10 h-10 border-4 border-[#E4E6EB] border-t-[#0866FF] rounded-full animate-spin mx-auto" />
+          <h2 className="font-bold text-sm text-[#1C1E21]">Memeriksa Akses Admin...</h2>
+          <p className="text-xs text-[#65676B]">Memverifikasi otentikasi administrator stasiun HPIO</p>
         </div>
       </div>
     );
@@ -330,52 +335,49 @@ export default function AdminDashboard() {
   // 2. Unauthenticated Screen (Login Form)
   if (authStatus === 'unauthenticated') {
     return (
-      <div className="min-h-screen bg-[#F4F4F5] flex flex-col justify-between p-4 sm:p-6">
+      <div className="min-h-screen bg-[#F0F2F5] flex flex-col justify-between p-4 sm:p-6">
         <header className="max-w-md mx-auto w-full flex items-center justify-between py-2">
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-black bg-white border-2 border-black px-3 py-1.5 shadow-[2px_2px_0px_#000] hover:bg-black hover:text-white transition-colors"
+            className="astryx-btn astryx-btn-secondary text-xs px-3 py-1.5 rounded-full gap-1.5"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Kembali ke Mode Teknisi</span>
           </Link>
-          <span className="text-[10px] font-black uppercase tracking-wider bg-red-600 text-white px-2 py-0.5 border border-black">
-            KCIC HPIO SECURE
+          <span className="text-[10px] font-semibold bg-[#E7F3FF] text-[#0866FF] px-2.5 py-1 rounded-full">
+            KCIC HPIO Secure
           </span>
         </header>
 
         <div className="max-w-md mx-auto w-full my-auto">
-          <div className="brutal-card-lg p-6 sm:p-8 bg-white border-4 border-black shadow-[6px_6px_0px_#000] space-y-5">
-            {/* Header Login */}
-            <div className="border-b-3 border-black pb-4 text-center space-y-2">
-              <div className="w-14 h-14 bg-red-600 border-3 border-black mx-auto flex items-center justify-center text-white shadow-[3px_3px_0px_#000]">
-                <ShieldCheck className="w-8 h-8" />
+          <div className="astryx-card p-6 sm:p-8 space-y-5 animate-astryx-in">
+            <div className="border-b border-[#E4E6EB] pb-4 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-[#0866FF] mx-auto flex items-center justify-center text-white shadow-sm">
+                <ShieldCheck className="w-6 h-6" />
               </div>
               <div>
-                <span className="brutal-badge bg-black text-white text-[10px]">
-                  PORTAL ADMINISTRATOR
+                <span className="inline-flex items-center rounded-full bg-[#E7F3FF] text-[#0866FF] text-[10px] font-semibold px-2.5 py-0.5">
+                  Portal Administrator
                 </span>
-                <h1 className="text-xl font-black uppercase text-black mt-1">
+                <h1 className="text-xl font-bold text-[#1C1E21] mt-1.5">
                   Login Admin Panel
                 </h1>
-                <p className="text-xs text-gray-600 font-semibold mt-1">
+                <p className="text-xs text-[#65676B] mt-1">
                   Masuk menggunakan akun admin KCIC untuk konfigurasi ruangan & anti-cheat QR
                 </p>
               </div>
             </div>
 
-            {/* Error Banner */}
             {loginError && (
-              <div className="p-3 bg-red-100 border-2 border-red-600 text-red-800 text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <div className="p-3 bg-[#FEF2F2] border border-[#FECACA] rounded-xl text-[#B91C1C] text-xs font-semibold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-[#E41E3F] shrink-0" />
                 <span>{loginError}</span>
               </div>
             )}
 
-            {/* Login Form */}
             <form onSubmit={handleAdminLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-black uppercase tracking-wider text-black mb-1">
+                <label className="block text-xs font-semibold text-[#1C1E21] mb-1.5">
                   Email Administrator
                 </label>
                 <input
@@ -384,12 +386,12 @@ export default function AdminDashboard() {
                   value={loginEmail}
                   onChange={(e) => setLoginEmail(e.target.value)}
                   placeholder="admin@kcic.online"
-                  className="w-full brutal-input font-bold text-xs p-3 bg-slate-50 border-2 border-black focus:bg-white"
+                  className="astryx-input text-xs"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-black uppercase tracking-wider text-black mb-1">
+                <label className="block text-xs font-semibold text-[#1C1E21] mb-1.5">
                   Password
                 </label>
                 <div className="relative">
@@ -399,23 +401,23 @@ export default function AdminDashboard() {
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full brutal-input font-bold text-xs pl-3 pr-10 py-3 bg-slate-50 border-2 border-black focus:bg-white"
+                    className="astryx-input text-xs pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-600 hover:text-black"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#65676B] hover:text-[#1C1E21]"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              <div className="pt-2">
+              <div className="pt-1">
                 <button
                   type="submit"
                   disabled={isSubmittingLogin}
-                  className="w-full brutal-btn bg-red-600 hover:bg-red-700 text-white border-2 border-black py-3 font-black text-xs flex items-center justify-center gap-2 shadow-[3px_3px_0px_#000] active:translate-x-[1px] active:translate-y-[1px]"
+                  className="w-full astryx-btn astryx-btn-primary py-3 text-xs gap-2"
                 >
                   {isSubmittingLogin ? (
                     <span>Memverifikasi Akun...</span>
@@ -429,9 +431,8 @@ export default function AdminDashboard() {
               </div>
             </form>
 
-            {/* Quick Helper Badge */}
-            <div className="p-3 bg-slate-50 border-2 border-dashed border-slate-300 rounded-lg text-center space-y-1.5">
-              <span className="text-[10px] text-gray-500 font-bold block">
+            <div className="p-3 bg-[#F7F8FA] border border-dashed border-[#DADDE1] rounded-xl text-center space-y-1.5">
+              <span className="text-[10px] text-[#65676B] font-medium block">
                 Akun Terdaftar di Database KCIC:
               </span>
               <button
@@ -440,18 +441,18 @@ export default function AdminDashboard() {
                   setLoginEmail('admin@kcic.online');
                   setLoginPassword('Admin123');
                 }}
-                className="text-[11px] font-mono font-bold text-red-600 hover:text-black bg-white border border-slate-300 hover:border-black px-2.5 py-1 rounded shadow-sm inline-flex items-center gap-1"
+                className="astryx-btn text-[11px] font-mono font-semibold text-[#0866FF] bg-white border border-[#E4E6EB] hover:border-[#0866FF] px-3 py-1 rounded-lg inline-flex items-center gap-1.5"
               >
                 <span>admin@kcic.online</span>
-                <span className="text-[10px] text-gray-400">|</span>
+                <span className="text-[#DADDE1]">|</span>
                 <span>Admin123</span>
-                <span className="text-[9px] bg-red-100 text-red-800 font-sans px-1 rounded">Isi Form</span>
+                <span className="text-[10px] bg-[#E7F3FF] text-[#0866FF] font-sans px-1.5 py-0.5 rounded">Isi Form</span>
               </button>
             </div>
           </div>
         </div>
 
-        <footer className="max-w-md mx-auto w-full text-center py-2 text-[11px] text-gray-500 font-semibold">
+        <footer className="max-w-md mx-auto w-full text-center py-2 text-[11px] text-[#65676B]">
           KCIC HPIO Inspection System • Secure Authentication
         </footer>
       </div>
@@ -460,28 +461,28 @@ export default function AdminDashboard() {
 
   // 3. Authenticated Admin Dashboard
   return (
-    <div className="min-h-screen bg-[#F4F4F5] pb-16 print:min-h-0 print:bg-white print:p-0 print:pb-0">
+    <div className="min-h-screen bg-[#F0F2F5] pb-16 print:min-h-0 print:bg-white print:p-0 print:pb-0">
       {/* Top Navigation */}
-      <header className="bg-black text-white border-b-4 border-black px-4 py-3 sticky top-0 z-30 no-print">
+      <header className="bg-white/95 backdrop-blur-md border-b border-[#E4E6EB] px-4 py-3 sticky top-0 z-30 no-print">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link
               href="/"
-              className="p-1.5 bg-red-600 border-2 border-white hover:bg-white hover:text-black transition-colors shrink-0"
+              className="astryx-btn astryx-btn-secondary p-2 rounded-xl shrink-0"
               title="Kembali ke Mode Teknisi"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4 text-[#1C1E21]" />
             </Link>
             <div>
               <div className="flex items-center gap-2">
-                <span className="bg-red-600 text-white font-black text-xs px-2 py-0.5 border border-white">
+                <span className="bg-[#0866FF] text-white font-bold text-[10px] px-2 py-0.5 rounded-md">
                   ADMIN
                 </span>
-                <h1 className="font-black text-base tracking-wide uppercase">
+                <h1 className="font-bold text-sm sm:text-base text-[#1C1E21]">
                   IT Room & QR Generator
                 </h1>
               </div>
-              <p className="text-[11px] text-gray-300 font-semibold hidden sm:block">
+              <p className="text-[11px] text-[#65676B] hidden sm:block">
                 Setup Ruangan, Checklist Item & Cetak Anti-Cheat QR
               </p>
             </div>
@@ -489,24 +490,24 @@ export default function AdminDashboard() {
 
           <div className="flex items-center gap-2">
             {adminUser && (
-              <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 bg-neutral-900 border border-neutral-700 text-[11px]">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="font-mono text-gray-300 font-bold">{adminUser.email}</span>
-                <span className="text-[9px] bg-red-600 text-white font-black px-1.5 py-0.2 rounded uppercase">
+              <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 bg-[#F2F4F7] border border-[#E4E6EB] rounded-full text-[11px]">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#1E8E3E] shrink-0" />
+                <span className="font-medium text-[#1C1E21]">{adminUser.email}</span>
+                <span className="text-[10px] bg-[#E7F3FF] text-[#0866FF] font-semibold px-1.5 py-0.5 rounded-full">
                   {adminUser.role_id || 'Superadmin'}
                 </span>
               </div>
             )}
             <Link
               href="/"
-              className="brutal-btn brutal-btn-primary text-xs py-1.5 px-3 font-black flex items-center gap-1.5"
+              className="astryx-btn bg-[#E7F3FF] hover:bg-[#D8EAFF] text-[#0866FF] text-xs py-2 px-3 rounded-xl gap-1.5"
             >
               <Wrench className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Mode Teknisi</span>
             </Link>
             <button
               onClick={handleAdminLogout}
-              className="brutal-btn bg-white hover:bg-red-600 hover:text-white text-black text-xs py-1.5 px-2.5 font-black flex items-center gap-1.5 border-2 border-white transition-colors"
+              className="astryx-btn astryx-btn-secondary text-xs py-2 px-3 rounded-xl gap-1.5"
               title="Keluar dari Admin Panel"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -518,38 +519,38 @@ export default function AdminDashboard() {
 
       {/* Notification Toast */}
       {notification && (
-        <div className="fixed top-16 right-4 left-4 sm:left-auto sm:w-96 z-50 no-print">
+        <div className="fixed top-16 right-4 left-4 sm:left-auto sm:w-96 z-50 no-print animate-astryx-toast">
           <div
-            className={`brutal-card p-3 flex items-center gap-2 font-bold text-xs ${
+            className={`rounded-xl p-3 flex items-center gap-2 font-semibold text-xs shadow-lg border ${
               notification.type === 'success'
-                ? 'bg-green-100 border-black text-black'
-                : 'bg-red-100 border-red-600 text-red-700'
+                ? 'bg-[#E6F4EA] border-[#A8DAB5] text-[#137333]'
+                : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
             }`}
           >
             {notification.type === 'success' ? (
-              <CheckCircle2 className="w-5 h-5 text-green-700 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#1E8E3E] shrink-0" />
             ) : (
-              <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+              <AlertCircle className="w-4 h-4 text-[#E41E3F] shrink-0" />
             )}
             <span>{notification.message}</span>
           </div>
         </div>
       )}
 
-      <main className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6 no-print">
+      <main className="max-w-5xl mx-auto p-4 sm:p-6 space-y-5 no-print">
         {/* Station Selector Bar */}
-        <div className="brutal-card p-4 sm:p-5 bg-white">
+        <div className="astryx-card p-4 sm:p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <label className="block text-xs font-black uppercase tracking-wider text-black mb-1">
-                Pilih Stasiun Kerja
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#65676B] mb-1.5">
+                Stasiun Kerja Aktif
               </label>
               <div className="flex items-center gap-2">
-                <Building2 className="w-6 h-6 text-red-600 shrink-0" />
+                <Building2 className="w-5 h-5 text-[#0866FF] shrink-0" />
                 <select
                   value={selectedStationId}
                   onChange={(e) => setSelectedStationId(e.target.value)}
-                  className="brutal-input text-base font-black py-2"
+                  className="astryx-input text-sm font-semibold py-2"
                 >
                   {stations.map((st) => (
                     <option key={st.id} value={st.id}>
@@ -565,16 +566,16 @@ export default function AdminDashboard() {
                 <button
                   type="button"
                   onClick={handleSeedStation}
-                  className="brutal-btn brutal-btn-secondary text-xs py-2 px-3 flex items-center gap-1.5"
+                  className="astryx-btn astryx-btn-secondary text-xs py-2.5 px-3.5 gap-1.5"
                   title="Generate otomatis template ruangan standar"
                 >
-                  <Sparkles className="w-4 h-4 text-red-600" />
-                  <span>Generate Template Ruangan</span>
+                  <Sparkles className="w-4 h-4 text-[#0866FF]" />
+                  <span>Generate Template</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsAddingRoom(true)}
-                  className="brutal-btn brutal-btn-primary text-xs py-2 px-3 flex items-center gap-1.5"
+                  className="astryx-btn astryx-btn-primary text-xs py-2.5 px-4 gap-1.5"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Tambah Ruangan</span>
@@ -793,64 +794,61 @@ export default function AdminDashboard() {
                 return (
                   <div
                     key={room.id}
-                    className="brutal-card p-4 bg-white flex flex-col justify-between border-3 border-black hover:shadow-[6px_6px_0px_#000] transition-all"
+                    className="astryx-card p-5 flex flex-col justify-between hover:shadow-md transition-all"
                   >
                     <div>
-                      {/* Top tags */}
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="brutal-badge bg-black text-white text-[10px]">
+                      <div className="flex items-center justify-between mb-2.5">
+                        <span className="bg-[#F2F4F7] text-[#1C1E21] font-semibold text-[11px] px-2.5 py-0.5 rounded-md">
                           {selectedStation.code}
                         </span>
                         {hasClimate ? (
-                          <span className="brutal-badge bg-red-100 text-red-700 border-red-700 text-[10px] flex items-center gap-1">
-                            <Thermometer className="w-3 h-3 text-red-600" />
-                            SUHU & KELEMBAPAN AKTIF
+                          <span className="bg-[#E6F4EA] text-[#1E8E3E] font-semibold text-[11px] px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                            <Thermometer className="w-3 h-3" />
+                            Climate + {room.items?.length || 0} Item
                           </span>
                         ) : (
-                          <span className="brutal-badge bg-yellow-300 text-black text-[10px]">
-                            AREA PUBLIK (NO CLIMATE)
+                          <span className="bg-[#FEF3C7] text-[#B45309] font-semibold text-[11px] px-2.5 py-0.5 rounded-full">
+                            Area Publik (Skip Suhu)
                           </span>
                         )}
                       </div>
 
-                      {/* Room title */}
-                      <h3 className="font-black text-base uppercase text-black">
+                      <h3 className="font-bold text-base text-[#1C1E21]">
                         {room.name}
                       </h3>
                       {room.location && (
-                        <p className="text-xs font-semibold text-gray-500 mt-0.5">
+                        <p className="text-xs text-[#65676B] mt-0.5">
                           {room.location}
                         </p>
                       )}
 
-                      {/* Items preview */}
-                      <div className="mt-3 pt-3 border-t-2 border-black">
-                        <div className="flex items-center justify-between mb-1.5">
-                          <span className="text-[11px] font-black uppercase text-gray-600">
+                      <div className="mt-3.5 pt-3 border-t border-[#E4E6EB]">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[11px] font-semibold text-[#65676B]">
                             Checklist Perangkat ({room.items?.length || 0})
                           </span>
                           <button
                             type="button"
                             onClick={() => setActiveItemModal(room)}
-                            className="text-[11px] font-black text-red-600 hover:underline flex items-center gap-0.5"
+                            className="text-[11px] font-semibold text-[#0866FF] hover:underline flex items-center gap-1"
                           >
                             <ListPlus className="w-3.5 h-3.5" />
-                            Kelola Item
+                            <span>Kelola Item</span>
                           </button>
                         </div>
 
-                        <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pr-1">
+                        <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto pr-1">
                           {room.items && room.items.length > 0 ? (
                             room.items.map((itm) => (
                               <span
                                 key={itm.id}
-                                className="text-[10px] font-bold bg-gray-100 border border-black px-1.5 py-0.5 text-black"
+                                className="text-[11px] font-medium bg-[#F7F8FA] border border-[#E4E6EB] rounded-md px-2 py-0.5 text-[#1C1E21]"
                               >
                                 {itm.name}
                               </span>
                             ))
                           ) : (
-                            <span className="text-[11px] font-bold text-gray-400 italic">
+                            <span className="text-[11px] text-[#8A8D91] italic">
                               Belum ada item perangkat.
                             </span>
                           )}
@@ -858,22 +856,21 @@ export default function AdminDashboard() {
                       </div>
                     </div>
 
-                    {/* Bottom Actions */}
-                    <div className="mt-4 pt-3 border-t-2 border-black flex items-center gap-2">
+                    <div className="mt-4 pt-3 border-t border-[#E4E6EB] flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() =>
                           setActiveQrModal({ station: selectedStation, room })
                         }
-                        className="flex-1 brutal-btn brutal-btn-primary text-xs py-2 flex items-center justify-center gap-1.5"
+                        className="flex-1 astryx-btn bg-[#E7F3FF] hover:bg-[#D8EAFF] text-[#0866FF] text-xs py-2 gap-1.5"
                       >
                         <QrCode className="w-4 h-4" />
-                        <span>Cetak QR Stiker</span>
+                        <span>Cetak Stiker QR</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteRoom(room.id, room.name)}
-                        className="p-2 border-2 border-black bg-white hover:bg-red-600 hover:text-white transition-colors"
+                        className="astryx-btn astryx-btn-secondary p-2 text-[#65676B] hover:text-[#E41E3F]"
                         title="Hapus Ruangan"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -887,26 +884,28 @@ export default function AdminDashboard() {
         </div>
 
         {/* Inspeksi Khusus Per Hari Ini */}
-        <div className="brutal-card p-4 sm:p-5 bg-white border-3 border-black">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b-2 border-black pb-2 mb-3 gap-2">
-            <div className="flex items-center gap-2">
-              <History className="w-5 h-5 text-red-600" />
+        <div className="astryx-card p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#E4E6EB] pb-3 mb-4 gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-[#E7F3FF] text-[#0866FF] flex items-center justify-center">
+                <History className="w-4 h-4" />
+              </div>
               <div>
-                <h3 className="font-black text-sm uppercase text-black tracking-wide">
+                <h3 className="font-bold text-sm text-[#1C1E21]">
                   Inspeksi Hari Ini ({selectedStation?.name})
                 </h3>
-                <p className="text-[11px] font-bold text-gray-500">
-                  Hanya menampilkan form inspeksi yang masuk pada hari ini
+                <p className="text-[11px] text-[#65676B]">
+                  Menampilkan laporan inspeksi yang masuk pada hari ini
                 </p>
               </div>
             </div>
-            <span className="brutal-badge bg-black text-white text-[10px] self-start sm:self-auto">
+            <span className="bg-[#F2F4F7] text-[#1C1E21] font-semibold text-xs px-3 py-1 rounded-full self-start sm:self-auto">
               Total: {inspectionLogs.length} Ruangan
             </span>
           </div>
 
           {inspectionLogs.length === 0 ? (
-            <div className="p-4 bg-gray-50 border-2 border-black text-center text-xs font-bold text-gray-500">
+            <div className="p-6 bg-[#F7F8FA] border border-dashed border-[#DADDE1] rounded-xl text-center text-xs text-[#65676B]">
               Belum ada data inspeksi yang masuk per hari ini untuk stasiun {selectedStation?.name}.
             </div>
           ) : (
@@ -920,25 +919,26 @@ export default function AdminDashboard() {
                 return (
                   <div
                     key={log.id}
-                    className="p-3 border-2 border-black bg-white hover:bg-gray-50 space-y-2"
+                    className="p-4 border border-[#E4E6EB] rounded-xl bg-white hover:bg-[#F7F8FA]/60 transition-colors space-y-2.5"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-black uppercase text-sm text-black">
+                        <span className="font-bold text-sm text-[#1C1E21]">
                           {log.room?.name || 'Area Stasiun'}
                         </span>
-                        <span className={`brutal-badge text-[10px] font-black ${
-                          log.session === 'SIANG'
-                            ? 'bg-orange-100 text-orange-900 border-orange-500'
-                            : 'bg-amber-100 text-amber-900 border-amber-500'
-                        }`}>
-                          {log.session === 'SIANG' ? '☀️ SIANG' : '🌅 PAGI'}
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
+                          {log.session === 'SIANG' ? (
+                            <Sunset className="w-3 h-3" />
+                          ) : (
+                            <Sun className="w-3 h-3" />
+                          )}
+                          {log.session === 'SIANG' ? 'Siang' : 'Pagi'}
                         </span>
-                        <span className="brutal-badge bg-gray-100 text-[10px]">
+                        <span className="text-[11px] bg-[#F2F4F7] text-[#65676B] font-medium px-2 py-0.5 rounded-md">
                           Teknisi: {log.user_id}
                         </span>
                       </div>
-                      <span className="text-[11px] font-mono font-bold text-gray-600">
+                      <span className="text-[11px] font-medium text-[#65676B]">
                         {new Date(log.inspected_at).toLocaleTimeString('id-ID', {
                           hour: '2-digit',
                           minute: '2-digit',
@@ -947,52 +947,68 @@ export default function AdminDashboard() {
                       </span>
                     </div>
 
-                    {/* Parameters & Badges */}
-                    <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-200">
+                    <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-[#E4E6EB]">
                       {log.temperature ? (
-                        <span className="brutal-badge bg-red-50 text-red-700 border-red-700 text-[10px]">
-                          🌡️ {log.temperature}°C • 💧 {log.humidity}%
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium bg-[#F7F8FA] border border-[#E4E6EB] text-[#1C1E21] px-2.5 py-0.5 rounded-full">
+                          <Thermometer className="w-3 h-3 text-[#E41E3F]" />
+                          {log.temperature}°C
+                          <Droplets className="w-3 h-3 text-[#0866FF] ml-1" />
+                          {log.humidity}%
                         </span>
                       ) : (
-                        <span className="brutal-badge bg-yellow-200 text-black text-[10px]">
+                        <span className="text-[11px] font-medium bg-[#FEF3C7] text-[#B45309] px-2.5 py-0.5 rounded-full">
                           Station Area (Tanpa Suhu)
                         </span>
                       )}
 
-                      <span className="brutal-badge bg-green-100 text-green-800 text-[10px]">
-                        ✓ {normalCount} Normal
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-[#E6F4EA] text-[#1E8E3E] px-2.5 py-0.5 rounded-full">
+                        <CheckCircle2 className="w-3 h-3" />
+                        {normalCount} Normal
                       </span>
 
                       {abnormalItems.length > 0 && (
-                        <span className="brutal-badge bg-red-600 text-white text-[10px]">
-                          ⚠️ {abnormalItems.length} ABNORMAL
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-[#E41E3F] text-white px-2.5 py-0.5 rounded-full">
+                          <AlertTriangle className="w-3 h-3" />
+                          {abnormalItems.length} Abnormal
                         </span>
                       )}
                     </div>
 
-                    {/* Item checklist list */}
-                    <div className="flex flex-wrap gap-1 pt-1">
+                    <div className="flex flex-wrap gap-1.5 pt-1">
                       {(log.inspection_items || []).map((itm: any) => (
                         <span
                           key={itm.id}
-                          className={`text-[10px] font-bold px-1.5 py-0.5 border ${
+                          className={`text-[11px] font-medium px-2 py-0.5 rounded-md border ${
                             itm.status === 'ABNORMAL'
-                              ? 'bg-red-100 border-red-600 text-red-700'
-                              : 'bg-white border-black text-black'
+                              ? 'bg-[#FEF2F2] border-[#FCA5A5] text-[#B91C1C]'
+                              : 'bg-[#F7F8FA] border-[#E4E6EB] text-[#1C1E21]'
                           }`}
                         >
-                          {itm.item?.name || 'Item'} [{itm.status}]
+                          {itm.item?.name || 'Item'} • {itm.status}
                         </span>
                       ))}
                     </div>
 
-                    {/* Catatan Utama Stasiun (jika ada) */}
+                    {log.evidence_photo && (
+                      <div className="pt-1 flex items-center gap-2.5">
+                        <a
+                          href={log.evidence_photo}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0866FF] bg-[#E7F3FF] px-2.5 py-1 rounded-lg hover:underline"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>Lihat Foto Bukti Sesi</span>
+                        </a>
+                      </div>
+                    )}
+
                     {log.notes && (
-                      <div className="mt-2 bg-yellow-50 border-2 border-black p-2 text-xs">
-                        <span className="font-black uppercase text-[10px] text-gray-700 block mb-0.5">
+                      <div className="mt-2 bg-[#F7F8FA] border border-[#E4E6EB] rounded-xl p-2.5 text-xs">
+                        <span className="font-semibold text-[11px] text-[#65676B] block mb-0.5">
                           Catatan Utama Kunjungan Stasiun:
                         </span>
-                        <p className="font-semibold text-black whitespace-pre-wrap">
+                        <p className="text-[#1C1E21] whitespace-pre-wrap">
                           {log.notes}
                         </p>
                       </div>
