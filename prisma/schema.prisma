@@ -461,6 +461,7 @@ model inspections {
   humidity         Decimal?           @db.Decimal(5, 2)
   notes            String?            @db.Text
   session          String?            @default("PAGI") @db.VarChar(20)
+  evidence_photo   String?            @db.Text
   inspected_at     DateTime           @default(now()) @db.Timestamptz(6)
   created_at       DateTime           @default(now()) @db.Timestamptz(6)
   station          stations           @relation(fields: [station_id], references: [id], onDelete: Cascade)

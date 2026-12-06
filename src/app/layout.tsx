@@ -1,12 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
-
-const jakartaSans = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["400", "600", "700", "800"],
-  variable: "--font-sans",
-});
 
 export const metadata: Metadata = {
   title: "HPIO IT Inspection | Form Inspeksi Lapangan",
@@ -18,7 +11,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  themeColor: "#000000",
+  themeColor: "#0866FF",
 };
 
 export default function RootLayout({
@@ -27,8 +20,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="id" className={`${jakartaSans.variable} h-full`}>
-      <body className="min-h-full flex flex-col font-sans bg-[#F8FAFC]">
+    <html lang="id" className="h-full">
+      <body className="min-h-full flex flex-col font-sans bg-[#F0F2F5] text-[#1C1E21] antialiased">
         {children}
       </body>
     </html>

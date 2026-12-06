@@ -5,11 +5,18 @@ import { Prisma } from '@prisma/client';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { station_id, technician_name, session, station_notes, room_inspections } = body;
+    const { station_id, technician_name, session, station_notes, evidence_photo, room_inspections } = body;
 
     if (!station_id || !technician_name) {
       return NextResponse.json(
         { success: false, error: 'station_id dan nama teknisi wajib diisi' },
+        { status: 400 }
+      );
+    }
+
+    if (!evidence_photo || typeof evidence_photo !== 'string' || !evidence_photo.trim()) {
+      return NextResponse.json(
+        { success: false, error: 'Foto bukti inspeksi wajib diupload sebelum submit sesi' },
         { status: 400 }
       );
     }
@@ -80,6 +87,7 @@ export async function POST(request: Request) {
             temperature: tempDecimal,
             humidity: humDecimal,
             notes: effectiveNote || null,
+            evidence_photo: evidence_photo.trim(),
             inspected_at: now,
             inspection_items: {
               create: (rInsp.items || []).map((itm: any) => ({

@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import {
-  ShieldAlert,
   Camera,
   CheckCircle2,
   AlertTriangle,
@@ -12,9 +11,9 @@ import {
   Thermometer,
   Droplets,
   ArrowRight,
+  ArrowLeft,
   Send,
   ClipboardCheck,
-  Layers,
   Settings,
   Clock,
   Lock,
@@ -22,9 +21,15 @@ import {
   QrCode,
   Sun,
   Sunset,
+  Upload,
+  Image as ImageIcon,
+  Trash2,
+  ShieldCheck,
+  Loader2,
 } from 'lucide-react';
 import QrCameraScanner from '@/components/QrCameraScanner';
 import { QrInspectionPayload } from '@/lib/qr-security';
+import { optimizeInspectionPhoto, formatBytes } from '@/lib/image-optimize';
 
 interface Station {
   id: string;
@@ -69,8 +74,14 @@ interface CompletedRoomInspection {
   }>;
 }
 
+interface SessionPhotoState {
+  uploadedUrl: string;
+  previewUrl: string;
+  originalSize?: number;
+  optimizedSize?: number;
+}
+
 export default function TechnicianApp() {
-  // Global Data
   const [stations, setStations] = useState<Station[]>([]);
   const [technicians, setTechnicians] = useState<Technician[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -91,15 +102,20 @@ export default function TechnicianApp() {
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [currentInspectingRoom, setCurrentInspectingRoom] = useState<Room | null>(null);
 
-  // Step 3: Room Form State (Suhu, Kelembapan, Item Statuses: ONLY Normal/Abnormal without individual notes)
+  // Step 3: Room Form State
   const [tempInput, setTempInput] = useState<string>('21.5');
   const [humInput, setHumInput] = useState<string>('55.0');
   const [itemStatuses, setItemStatuses] = useState<Record<string, 'NORMAL' | 'ABNORMAL'>>({});
 
-  // Step 4: Station Aggregation State (Catatan Utama per Sesi Inspeksi)
+  // Step 4: Station Aggregation State
   const [completedRooms, setCompletedRooms] = useState<CompletedRoomInspection[]>([]);
   const [pagiNotes, setPagiNotes] = useState<string>('');
   const [siangNotes, setSiangNotes] = useState<string>('');
+  const [pagiPhoto, setPagiPhoto] = useState<SessionPhotoState | null>(null);
+  const [siangPhoto, setSiangPhoto] = useState<SessionPhotoState | null>(null);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
   const [submittedSessions, setSubmittedSessions] = useState<{ PAGI: boolean; SIANG: boolean }>({
     PAGI: false,
     SIANG: false,
@@ -143,7 +159,6 @@ export default function TechnicianApp() {
     setTimeout(() => setAlertMessage(null), 4000);
   };
 
-  // Sinkronisasi otomatis data ruangan yang sudah diinspeksi hari ini (DB + LocalStorage)
   const loadStationProgress = async (stationId: string) => {
     const todayKey = new Date().toISOString().split('T')[0];
     let localDrafts: CompletedRoomInspection[] = [];
@@ -183,24 +198,32 @@ export default function TechnicianApp() {
         setCompletedRooms(merged);
         localStorage.setItem(`hpio_progress_${stationId}_${todayKey}`, JSON.stringify(merged));
 
-        // Cek status submit per sesi dari database
         const hasPagi = data.inspections.some((i: any) => i.session === 'PAGI');
         const hasSiang = data.inspections.some((i: any) => i.session === 'SIANG');
         setSubmittedSessions({ PAGI: hasPagi, SIANG: hasSiang });
 
-        // Ambil catatan utama masing-masing sesi jika sudah pernah disimpan
         const existingPagiNote = data.inspections.find(
           (i: any) => i.session === 'PAGI' && i.notes && i.notes.trim().length > 0
         )?.notes;
-        if (existingPagiNote) {
-          setPagiNotes(existingPagiNote);
-        }
+        if (existingPagiNote) setPagiNotes(existingPagiNote);
 
         const existingSiangNote = data.inspections.find(
           (i: any) => i.session === 'SIANG' && i.notes && i.notes.trim().length > 0
         )?.notes;
-        if (existingSiangNote) {
-          setSiangNotes(existingSiangNote);
+        if (existingSiangNote) setSiangNotes(existingSiangNote);
+
+        const existingPagiPhoto = data.inspections.find(
+          (i: any) => i.session === 'PAGI' && i.evidence_photo
+        )?.evidence_photo;
+        if (existingPagiPhoto) {
+          setPagiPhoto({ uploadedUrl: existingPagiPhoto, previewUrl: existingPagiPhoto });
+        }
+
+        const existingSiangPhoto = data.inspections.find(
+          (i: any) => i.session === 'SIANG' && i.evidence_photo
+        )?.evidence_photo;
+        if (existingSiangPhoto) {
+          setSiangPhoto({ uploadedUrl: existingSiangPhoto, previewUrl: existingSiangPhoto });
         }
         return;
       }
@@ -213,74 +236,64 @@ export default function TechnicianApp() {
     }
   };
 
-  // Start Session
   const handleStartSession = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTechnicianName.trim() || !selectedStationId) {
-      showAlert('error', 'Pilih nama teknisi dan stasiun terlebih dahulu!');
+      showAlert('error', 'Pilih nama teknisi dan stasiun terlebih dahulu.');
       return;
     }
     await loadStationProgress(selectedStationId);
     setIsSessionStarted(true);
   };
 
-  // When QR code is successfully scanned by camera
   const handleQrScanned = (payload: QrInspectionPayload) => {
     setIsScannerOpen(false);
-
     if (!currentStation) return;
 
-    // Find the room in the station
     const matchedRoom = currentStation.rooms.find((r) => r.id === payload.room_id);
 
     if (!matchedRoom) {
       showAlert(
         'error',
-        `Ruangan "${payload.room_name}" tidak ditemukan di database stasiun ${currentStation.name}!`
+        `Ruangan "${payload.room_name}" tidak ditemukan di database stasiun ${currentStation.name}.`
       );
       return;
     }
 
-    // CEK APAKAH RUANGAN INI SUDAH DIINSPEKSI UNTUK SESI AKTIF (PAGI / SIANG)?
     const isAlreadyCompleted = completedRooms.some(
       (cr) => cr.room_id === matchedRoom.id && cr.session === activeSession
     );
     if (isAlreadyCompleted) {
       showAlert(
         'error',
-        `🔒 RUANGAN TERKUNCI: "${matchedRoom.name}" sudah berstatus SELESAI untuk Sesi ${activeSession}. Silakan scan ruangan lainnya yang belum diisi.`
+        `Ruangan "${matchedRoom.name}" sudah berstatus selesai untuk Sesi ${activeSession}. Silakan scan ruangan lain.`
       );
       return;
     }
 
-    // Jika ruangan beda dan belum diisi di sesi ini -> Buka form inspeksi
     startInspectingRoom(matchedRoom);
   };
 
-  // Memulai inspeksi ruangan (melalui QR scan)
   const startInspectingRoom = (room: Room) => {
-    // Kunci ruangan jika sudah pernah diinspeksi untuk sesi aktif
     const isAlreadyCompleted = completedRooms.some(
       (cr) => cr.room_id === room.id && cr.session === activeSession
     );
     if (isAlreadyCompleted) {
       showAlert(
         'error',
-        `🔒 RUANGAN TERKUNCI: Ruangan "${room.name}" sudah berstatus SELESAI untuk Sesi ${activeSession}.`
+        `Ruangan "${room.name}" sudah berstatus selesai untuk Sesi ${activeSession}.`
       );
       return;
     }
 
     setCurrentInspectingRoom(room);
 
-    // Initialize item checklist with default NORMAL
     const initialItemMap: Record<string, 'NORMAL' | 'ABNORMAL'> = {};
     (room.items || []).forEach((itm) => {
       initialItemMap[itm.id] = 'NORMAL';
     });
     setItemStatuses(initialItemMap);
 
-    // Reset temperatures with realistic defaults
     const isStationArea = room.name.trim().toLowerCase() === 'station area';
     if (!isStationArea) {
       setTempInput('21.5');
@@ -291,7 +304,6 @@ export default function TechnicianApp() {
     }
   };
 
-  // Toggle Item Status (Pure NORMAL or ABNORMAL, no individual notes)
   const toggleItemStatus = (itemId: string, status: 'NORMAL' | 'ABNORMAL') => {
     setItemStatuses((prev) => ({
       ...prev,
@@ -299,7 +311,6 @@ export default function TechnicianApp() {
     }));
   };
 
-  // Save current room inspection into session
   const handleSaveRoomInspection = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentInspectingRoom) return;
@@ -315,22 +326,20 @@ export default function TechnicianApp() {
       parsedHum = parseFloat(humInput);
 
       if (isNaN(parsedTemp) || parsedTemp < 10 || parsedTemp > 45) {
-        showAlert('error', 'Input suhu harus berupa desimal valid (misal 21.5 °C)!');
+        showAlert('error', 'Input suhu harus berupa desimal valid (misal 21.5 °C).');
         return;
       }
       if (isNaN(parsedHum) || parsedHum < 20 || parsedHum > 95) {
-        showAlert('error', 'Input kelembapan harus berupa desimal valid (misal 55.0 %)!');
+        showAlert('error', 'Input kelembapan harus berupa desimal valid (misal 55.0 %).');
         return;
       }
     }
 
-    const itemsPayload = (currentInspectingRoom.items || []).map((itm) => {
-      return {
-        item_id: itm.id,
-        item_name: itm.name,
-        status: itemStatuses[itm.id] || 'NORMAL',
-      };
-    });
+    const itemsPayload = (currentInspectingRoom.items || []).map((itm) => ({
+      item_id: itm.id,
+      item_name: itm.name,
+      status: itemStatuses[itm.id] || 'NORMAL',
+    }));
 
     const completed: CompletedRoomInspection = {
       room_id: currentInspectingRoom.id,
@@ -350,7 +359,6 @@ export default function TechnicianApp() {
     ];
     setCompletedRooms(updated);
 
-    // Simpan progres ke LocalStorage agar reload/refresh tidak me-reset ke nol
     if (currentInspectingRoom.station_id) {
       const todayKey = new Date().toISOString().split('T')[0];
       try {
@@ -363,22 +371,84 @@ export default function TechnicianApp() {
 
     showAlert(
       'success',
-      `✓ STATUS: SELESAI! Inspeksi "${currentInspectingRoom.name}" (${activeSession === 'PAGI' ? 'Sesi Pagi' : 'Sesi Siang'}) berhasil dicatat.`
+      `Inspeksi "${currentInspectingRoom.name}" (${activeSession === 'PAGI' ? 'Sesi Pagi' : 'Sesi Siang'}) berhasil dicatat.`
     );
     setCurrentInspectingRoom(null);
   };
 
-  // Submit full station inspection for active session (Pagi atau Siang) sekalian dengan catatan utama sesi tsb
+  // Optimize & Upload Photo Proof
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
+
+    if (!rawFile.type.startsWith('image/')) {
+      showAlert('error', 'File harus berupa gambar (JPG, PNG, atau WebP).');
+      return;
+    }
+
+    try {
+      setIsUploadingPhoto(true);
+      const optimized = await optimizeInspectionPhoto(rawFile);
+
+      const formData = new FormData();
+      formData.append('file', optimized.file);
+
+      const res = await fetch('/api/inspections/upload', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Gagal mengunggah foto bukti');
+      }
+
+      const photoState: SessionPhotoState = {
+        uploadedUrl: data.url,
+        previewUrl: optimized.previewUrl,
+        originalSize: optimized.originalSize,
+        optimizedSize: optimized.optimizedSize,
+      };
+
+      if (activeSession === 'PAGI') {
+        setPagiPhoto(photoState);
+      } else {
+        setSiangPhoto(photoState);
+      }
+
+      showAlert(
+        'success',
+        `Foto bukti dioptimasi (${formatBytes(optimized.originalSize)} ke ${formatBytes(optimized.optimizedSize)}) dan siap dikirim.`
+      );
+    } catch (err: any) {
+      showAlert('error', err.message || 'Gagal memproses foto bukti inspeksi');
+    } finally {
+      setIsUploadingPhoto(false);
+      if (photoInputRef.current) {
+        photoInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    if (activeSession === 'PAGI') {
+      setPagiPhoto(null);
+    } else {
+      setSiangPhoto(null);
+    }
+  };
+
+  // Submit full station inspection
   const handleSubmitStationInspection = async () => {
     if (!currentStation) return;
     const totalRooms = currentStation.rooms?.length || 0;
     const sessionCompletedRooms = completedRooms.filter((r) => r.session === activeSession);
+    const activePhoto = activeSession === 'PAGI' ? pagiPhoto : siangPhoto;
 
-    // Cegah kirim 2 kali untuk sesi yang sama
     if (submittedSessions[activeSession]) {
       showAlert(
         'error',
-        `🔒 Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} sudah pernah disubmit hari ini dan telah terkunci!`
+        `Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} sudah pernah disubmit hari ini dan terkunci.`
       );
       return;
     }
@@ -386,7 +456,15 @@ export default function TechnicianApp() {
     if (totalRooms === 0 || sessionCompletedRooms.length < totalRooms) {
       showAlert(
         'error',
-        `Submit sesi hanya dapat dikirim jika seluruh ruangan (${sessionCompletedRooms.length}/${totalRooms}) pada Sesi ${activeSession} sudah selesai diinspeksi!`
+        `Submit sesi hanya dapat dikirim jika seluruh ruangan (${sessionCompletedRooms.length}/${totalRooms}) pada Sesi ${activeSession} sudah selesai diinspeksi.`
+      );
+      return;
+    }
+
+    if (!activePhoto?.uploadedUrl) {
+      showAlert(
+        'error',
+        `Foto bukti inspeksi Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} wajib diupload sebelum submit.`
       );
       return;
     }
@@ -401,6 +479,7 @@ export default function TechnicianApp() {
         technician_name: selectedTechnicianName,
         session: activeSession,
         station_notes: currentNote.trim() || null,
+        evidence_photo: activePhoto.uploadedUrl,
         room_inspections: sessionCompletedRooms.map((r) => ({
           room_id: r.room_id,
           temperature: r.temperature,
@@ -431,11 +510,12 @@ export default function TechnicianApp() {
           session: activeSession,
           roomCount: sessionCompletedRooms.length,
           savedCount: data.savedCount,
+          evidencePhoto: activePhoto.uploadedUrl,
           time: new Date().toLocaleTimeString('id-ID'),
         });
         showAlert(
           'success',
-          `✓ Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} beserta Catatan Utama berhasil disubmit ke server!`
+          `Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} beserta foto bukti berhasil disimpan ke server.`
         );
         await loadStationProgress(currentStation.id);
       } else {
@@ -448,7 +528,6 @@ export default function TechnicianApp() {
     }
   };
 
-  // Perbarui Catatan Utama Sesi jika sudah pernah disubmit
   const handleUpdateSessionNotes = async () => {
     if (!currentStation) return;
     const currentNote = activeSession === 'PAGI' ? pagiNotes : siangNotes;
@@ -469,7 +548,7 @@ export default function TechnicianApp() {
       if (data.success) {
         showAlert(
           'success',
-          `✓ Catatan utama Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} berhasil diperbarui!`
+          `Catatan utama Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} berhasil diperbarui.`
         );
       } else {
         showAlert('error', data.error || 'Gagal memperbarui catatan utama');
@@ -487,140 +566,161 @@ export default function TechnicianApp() {
     setCompletedRooms([]);
     setPagiNotes('');
     setSiangNotes('');
+    setPagiPhoto(null);
+    setSiangPhoto(null);
     setSubmittedSessions({ PAGI: false, SIANG: false });
     setSubmissionSuccess(null);
   };
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#F4F4F5] flex flex-col items-center justify-center p-4">
-        <div className="brutal-card-lg p-6 bg-white text-center max-w-xs w-full">
-          <div className="w-12 h-12 bg-red-600 border-3 border-black mx-auto mb-3 animate-bounce flex items-center justify-center text-white font-black">
-            IT
+      <div className="min-h-screen bg-[#F0F2F5] flex flex-col items-center justify-center p-4">
+        <div className="astryx-card p-6 text-center max-w-xs w-full animate-astryx-in">
+          <div className="w-11 h-11 rounded-xl bg-[#0866FF] mx-auto mb-3 flex items-center justify-center text-white font-bold text-sm shadow-sm">
+            <Loader2 className="w-5 h-5 animate-spin" />
           </div>
-          <h2 className="font-black text-sm uppercase">Memuat Form Inspeksi...</h2>
+          <h2 className="font-bold text-sm text-[#1C1E21]">Memuat Form Inspeksi...</h2>
+          <p className="text-xs text-[#65676B] mt-1">Menghubungkan ke server HPIO</p>
         </div>
       </div>
     );
   }
 
+  const activePhoto = activeSession === 'PAGI' ? pagiPhoto : siangPhoto;
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-black pb-20">
+    <div className="min-h-screen bg-[#F0F2F5] text-[#1C1E21] pb-20">
       {/* Top Header */}
-      <header className="bg-black text-white border-b-4 border-black px-4 py-3 sticky top-0 z-30">
+      <header className="bg-white/95 backdrop-blur-md border-b border-[#E4E6EB] px-4 py-3 sticky top-0 z-30">
         <div className="max-w-md mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 bg-red-600 border-2 border-white flex items-center justify-center font-black text-xs text-white">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-[10px] bg-[#0866FF] flex items-center justify-center font-bold text-xs text-white shadow-sm">
               IT
             </div>
             <div>
-              <h1 className="font-black text-sm uppercase tracking-wide">
-                HPIO INSPECTION
+              <h1 className="font-bold text-sm text-[#1C1E21] leading-tight">
+                HPIO Inspection
               </h1>
-              <p className="text-[10px] text-gray-300 font-bold uppercase tracking-wider">
+              <p className="text-[11px] text-[#65676B] font-medium">
                 Mobile Field Form
               </p>
             </div>
           </div>
           <Link
             href="/admin"
-            className="brutal-badge bg-white text-black hover:bg-red-600 hover:text-white transition-colors flex items-center gap-1 text-[11px]"
+            className="astryx-btn astryx-btn-secondary px-3 py-1.5 rounded-full text-xs gap-1.5"
           >
-            <Settings className="w-3.5 h-3.5" />
+            <Settings className="w-3.5 h-3.5 text-[#65676B]" />
             <span>Admin</span>
           </Link>
         </div>
       </header>
 
-      {/* Alert Banner */}
+      {/* Alert Toast */}
       {alertMessage && (
-        <div className="fixed top-14 left-4 right-4 max-w-md mx-auto z-50">
+        <div className="fixed top-16 left-4 right-4 max-w-md mx-auto z-50 animate-astryx-toast">
           <div
-            className={`brutal-card p-3 font-black text-xs flex items-center gap-2 ${
+            className={`rounded-xl px-4 py-3 text-xs font-semibold flex items-center gap-2.5 shadow-lg border ${
               alertMessage.type === 'success'
-                ? 'bg-green-300 border-black text-black'
-                : 'bg-red-600 border-black text-white'
+                ? 'bg-[#E6F4EA] border-[#A8DAB5] text-[#137333]'
+                : 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
             }`}
           >
             {alertMessage.type === 'success' ? (
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#1E8E3E]" />
             ) : (
-              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#E41E3F]" />
             )}
             <span>{alertMessage.text}</span>
           </div>
         </div>
       )}
 
-      <main className="max-w-md mx-auto p-4 space-y-4">
+      <main className="max-w-md mx-auto p-4 space-y-3.5">
         {/* ============================================================== */}
-        {/* SUCCESS SUMMARY MODAL / SCREEN */}
+        {/* SUCCESS SUMMARY SCREEN */}
         {/* ============================================================== */}
         {submissionSuccess && (
-          <div className="brutal-card-lg p-6 bg-white border-4 border-black text-center space-y-4">
-            <div className="w-16 h-16 bg-green-500 border-3 border-black mx-auto flex items-center justify-center text-black">
-              <CheckCircle2 className="w-10 h-10 stroke-[2.5]" />
+          <div className="astryx-card p-6 text-center space-y-4 animate-astryx-in">
+            <div className="w-14 h-14 rounded-2xl bg-[#E6F4EA] mx-auto flex items-center justify-center text-[#1E8E3E]">
+              <CheckCircle2 className="w-8 h-8" />
             </div>
-            <div>
-              <span className="brutal-badge bg-black text-white text-[10px] mb-1">
-                BERHASIL TERSIMPAN • SESI {submissionSuccess.session || 'PAGI'}
+            <div className="space-y-1">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F4EA] text-[#1E8E3E] text-[11px] font-semibold px-3 py-1">
+                <CheckCircle2 className="w-3 h-3" />
+                Tersimpan • Sesi {submissionSuccess.session || 'PAGI'}
               </span>
-              <h2 className="text-xl font-black uppercase text-black">
-                Inspeksi Sesi {submissionSuccess.session === 'SIANG' ? 'Siang' : 'Pagi'} Selesai!
+              <h2 className="text-lg font-bold text-[#1C1E21] pt-1">
+                Inspeksi Sesi {submissionSuccess.session === 'SIANG' ? 'Siang' : 'Pagi'} Selesai
               </h2>
-              <p className="text-xs font-bold text-gray-600 mt-1">
-                Data inspeksi stasiun <b>{submissionSuccess.stationName}</b> telah berhasil dikirim ke server HPIO.
+              <p className="text-xs text-[#65676B]">
+                Data inspeksi stasiun <span className="font-semibold text-[#1C1E21]">{submissionSuccess.stationName}</span> beserta foto bukti telah tersimpan.
               </p>
             </div>
 
-            <div className="bg-gray-100 border-2 border-black p-3 text-xs text-left space-y-1.5 font-bold">
+            {submissionSuccess.evidencePhoto && (
+              <div className="rounded-xl overflow-hidden border border-[#E4E6EB] bg-[#F7F8FA]">
+                <img
+                  src={submissionSuccess.evidencePhoto}
+                  alt="Bukti Inspeksi"
+                  className="w-full h-40 object-cover"
+                />
+              </div>
+            )}
+
+            <div className="bg-[#F7F8FA] border border-[#E4E6EB] rounded-xl p-3.5 text-xs text-left space-y-2">
               <div className="flex justify-between">
-                <span className="text-gray-500">Stasiun:</span>
-                <span className="text-black uppercase">[{submissionSuccess.stationCode}] {submissionSuccess.stationName}</span>
+                <span className="text-[#65676B]">Stasiun</span>
+                <span className="text-[#1C1E21] font-semibold">[{submissionSuccess.stationCode}] {submissionSuccess.stationName}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-gray-500">Sesi:</span>
-                <span className="text-black font-extrabold">
-                  {submissionSuccess.session === 'SIANG' ? '☀️ Inspeksi Siang' : '🌅 Inspeksi Pagi'}
+                <span className="text-[#65676B]">Sesi</span>
+                <span className="text-[#1C1E21] font-semibold inline-flex items-center gap-1">
+                  {submissionSuccess.session === 'SIANG' ? (
+                    <Sunset className="w-3.5 h-3.5 text-[#D97706]" />
+                  ) : (
+                    <Sun className="w-3.5 h-3.5 text-[#D97706]" />
+                  )}
+                  {submissionSuccess.session === 'SIANG' ? 'Inspeksi Siang' : 'Inspeksi Pagi'}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-gray-500">Teknisi:</span>
-                <span className="text-black">{submissionSuccess.technician}</span>
+                <span className="text-[#65676B]">Teknisi</span>
+                <span className="text-[#1C1E21] font-semibold">{submissionSuccess.technician}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-gray-500">Ruangan Diinspeksi:</span>
-                <span className="text-black">{submissionSuccess.roomCount} Ruangan</span>
+                <span className="text-[#65676B]">Ruangan Diinspeksi</span>
+                <span className="text-[#1C1E21] font-semibold">{submissionSuccess.roomCount} Ruangan</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-gray-500">Waktu Kirim:</span>
-                <span className="text-black">{submissionSuccess.time} WIB</span>
+                <span className="text-[#65676B]">Waktu Kirim</span>
+                <span className="text-[#1C1E21] font-semibold">{submissionSuccess.time} WIB</span>
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 pt-1">
               {submissionSuccess.session === 'PAGI' && (
                 <button
                   onClick={() => {
                     setActiveSession('SIANG');
                     setSubmissionSuccess(null);
                   }}
-                  className="w-full brutal-btn bg-orange-400 hover:bg-orange-500 text-black text-xs py-3 font-black border-2 border-black flex items-center justify-center gap-1.5 shadow-[2px_2px_0px_#000]"
+                  className="w-full astryx-btn astryx-btn-primary text-xs py-3 gap-2"
                 >
                   <Sunset className="w-4 h-4" />
-                  <span>Lanjut ke Inspeksi Siang ☀️</span>
+                  <span>Lanjut ke Inspeksi Siang</span>
                 </button>
               )}
               <button
                 onClick={() => setSubmissionSuccess(null)}
-                className="w-full brutal-btn bg-yellow-300 hover:bg-yellow-400 text-black text-xs py-3 font-black border-2 border-black flex items-center justify-center gap-1.5"
+                className="w-full astryx-btn astryx-btn-secondary text-xs py-2.5 gap-1.5"
               >
-                <Edit3 className="w-4 h-4" />
-                <span>Lihat Ringkasan Ruangan / Edit Catatan</span>
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Lihat Ringkasan & Edit Catatan</span>
               </button>
               <button
                 onClick={handleResetSession}
-                className="w-full brutal-btn brutal-btn-black text-xs py-3 font-black"
+                className="w-full astryx-btn bg-[#1C1E21] hover:bg-[#2F3136] text-white text-xs py-2.5"
               >
                 Pilih / Pindah ke Stasiun Lain
               </button>
@@ -632,78 +732,91 @@ export default function TechnicianApp() {
         {/* STEP 1: LOGIN / SELECT SESSION */}
         {/* ============================================================== */}
         {!isSessionStarted && !submissionSuccess && (
-          <div className="brutal-card-lg p-5 bg-white border-4 border-black space-y-4">
-            <div className="border-b-3 border-black pb-3">
-              <span className="brutal-badge bg-red-600 text-white text-[10px] mb-1">
-                LANGKAH 1
-              </span>
-              <h2 className="text-lg font-black uppercase text-black">
-                Identitas Teknisi & Stasiun
-              </h2>
-              <p className="text-xs font-semibold text-gray-500">
-                Pilih nama teknisi dan stasiun yang dikunjungi.
-              </p>
-            </div>
+          <div className="space-y-3.5 animate-astryx-in">
+            <div className="astryx-card p-5 space-y-4">
+              <div className="space-y-1.5">
+                <span className="inline-flex items-center rounded-full bg-[#E7F3FF] text-[#0866FF] text-[11px] font-semibold px-2.5 py-0.5">
+                  Langkah 1 • Sesi Lapangan
+                </span>
+                <h2 className="text-lg font-bold text-[#1C1E21]">
+                  Identitas Teknisi & Stasiun
+                </h2>
+                <p className="text-xs text-[#65676B]">
+                  Pilih nama teknisi dan stasiun KCIC yang akan diinspeksi hari ini.
+                </p>
+              </div>
 
-            <form onSubmit={handleStartSession} className="space-y-4">
+              <form onSubmit={handleStartSession} className="space-y-3.5">
+                <div>
+                  <label className="text-xs font-semibold text-[#1C1E21] mb-1.5 flex items-center gap-1.5">
+                    <UserCheck className="w-3.5 h-3.5 text-[#0866FF]" />
+                    <span>Nama Teknisi</span>
+                  </label>
+                  {technicians.length > 0 ? (
+                    <select
+                      value={selectedTechnicianName}
+                      onChange={(e) => setSelectedTechnicianName(e.target.value)}
+                      className="astryx-input text-xs font-medium"
+                    >
+                      {technicians.map((t) => (
+                        <option key={t.id} value={t.name}>
+                          {t.name} • {t.user_id} ({t.specialization})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="Ketik Nama Teknisi..."
+                      value={selectedTechnicianName}
+                      onChange={(e) => setSelectedTechnicianName(e.target.value)}
+                      className="astryx-input"
+                      required
+                    />
+                  )}
+                </div>
 
-              {/* Teknisi */}
-              <div>
-                <label className="block text-xs font-black uppercase mb-1 flex items-center gap-1.5">
-                  <UserCheck className="w-4 h-4 text-red-600" />
-                  Nama Teknisi
-                </label>
-                {technicians.length > 0 ? (
+                <div>
+                  <label className="text-xs font-semibold text-[#1C1E21] mb-1.5 flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-[#0866FF]" />
+                    <span>Kode / Nama Stasiun</span>
+                  </label>
                   <select
-                    value={selectedTechnicianName}
-                    onChange={(e) => setSelectedTechnicianName(e.target.value)}
-                    className="brutal-input text-xs font-bold"
+                    value={selectedStationId}
+                    onChange={(e) => setSelectedStationId(e.target.value)}
+                    className="astryx-input text-xs font-medium"
                   >
-                    {technicians.map((t) => (
-                      <option key={t.id} value={t.name}>
-                        {t.name} • {t.user_id} ({t.specialization})
+                    {stations.map((st) => (
+                      <option key={st.id} value={st.id}>
+                        [{st.code}] {st.name} — {st.location || 'Stasiun'}
                       </option>
                     ))}
                   </select>
-                ) : (
-                  <input
-                    type="text"
-                    placeholder="Ketik Nama Teknisi..."
-                    value={selectedTechnicianName}
-                    onChange={(e) => setSelectedTechnicianName(e.target.value)}
-                    className="brutal-input text-sm"
-                    required
-                  />
-                )}
-              </div>
+                </div>
 
-              {/* Stasiun */}
-              <div>
-                <label className="block text-xs font-black uppercase mb-1 flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-red-600" />
-                  Kode / Nama Stasiun
-                </label>
-                <select
-                  value={selectedStationId}
-                  onChange={(e) => setSelectedStationId(e.target.value)}
-                  className="brutal-input text-sm font-bold"
+                <button
+                  type="submit"
+                  className="w-full astryx-btn astryx-btn-primary text-sm py-3 gap-2 mt-1"
                 >
-                  {stations.map((st) => (
-                    <option key={st.id} value={st.id}>
-                      [{st.code}] {st.name} — {st.location || 'Stasiun'}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <span>Mulai Sesi Inspeksi</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
 
-              <button
-                type="submit"
-                className="w-full brutal-btn brutal-btn-primary text-sm py-3 font-black flex items-center justify-center gap-2 mt-2"
-              >
-                <span>Mulai Sesi Inspeksi</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </form>
+            <div className="astryx-card p-3.5 flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[#E7F3FF] text-[#0866FF] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-[#1C1E21]">
+                  Anti-Cheat QR Verification Aktif
+                </p>
+                <p className="text-[11px] text-[#65676B] mt-0.5">
+                  Setiap ruangan wajib dipindai menggunakan stiker QR fisik sebelum form inspeksi terbuka.
+                </p>
+              </div>
+            </div>
           </div>
         )}
 
@@ -711,43 +824,37 @@ export default function TechnicianApp() {
         {/* ACTIVE INSPECTION SESSION */}
         {/* ============================================================== */}
         {isSessionStarted && !submissionSuccess && (
-          <div className="space-y-3.5">
-            {/* Active Session Info Bar */}
-            <div className="bg-slate-900 text-white border-2 border-black rounded-xl p-3 shadow-[2px_2px_0px_#000] flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-red-600 border border-white flex items-center justify-center font-black text-xs text-white shrink-0">
-                  IT
+          <div className="space-y-3.5 animate-astryx-in">
+            {/* Active Station Context Bar */}
+            <div className="bg-[#1C1E21] text-white rounded-2xl px-4 py-3 flex items-center justify-between shadow-sm">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-sm text-white truncate">
+                    {currentStation?.name}
+                  </span>
+                  <span className="text-[10px] bg-[#3A3B3C] text-[#E4E6EB] font-semibold px-2 py-0.5 rounded-md">
+                    {currentStation?.code}
+                  </span>
                 </div>
-                <div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-extrabold text-sm uppercase tracking-wide text-white">
-                      {currentStation?.name}
-                    </span>
-                    <span className="text-[10px] bg-slate-800 text-slate-300 font-bold px-1.5 py-0.5 rounded border border-slate-700">
-                      {currentStation?.code}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-300 font-medium">
-                    Teknisi: <span className="font-semibold text-white">{selectedTechnicianName}</span>
-                  </p>
-                </div>
+                <p className="text-[11px] text-[#B0B3B8] mt-0.5 truncate">
+                  Teknisi: <span className="font-medium text-white">{selectedTechnicianName}</span>
+                </p>
               </div>
               <button
                 onClick={handleResetSession}
-                className="text-xs font-bold text-slate-300 hover:text-white bg-slate-800 border border-slate-700 hover:border-white px-2.5 py-1.5 rounded-lg transition-colors shrink-0"
+                className="astryx-btn text-xs font-semibold text-[#E4E6EB] bg-[#3A3B3C] hover:bg-[#4E4F50] px-3 py-1.5 rounded-lg shrink-0"
               >
                 Ganti
               </button>
             </div>
 
             {/* ============================================================ */}
-            {/* SCREEN A: NOT IN A ROOM -> SHOW QR SCANNER BUTTON & ROOM LIST */}
+            {/* SCREEN A: ROOM LIST & QR SCANNER */}
             {/* ============================================================ */}
             {!currentInspectingRoom && (() => {
               const allStationRooms = currentStation?.rooms || [];
               const pagiRooms = completedRooms.filter((cr) => cr.session === 'PAGI');
               const siangRooms = completedRooms.filter((cr) => cr.session === 'SIANG');
-
               const activeDoneRooms = activeSession === 'PAGI' ? pagiRooms : siangRooms;
 
               const uncompletedRooms = allStationRooms.filter(
@@ -759,43 +866,42 @@ export default function TechnicianApp() {
               const progressPercent = allStationRooms.length > 0
                 ? Math.round((doneRooms.length / allStationRooms.length) * 100)
                 : 0;
-
               const isAllRoomsDoneInCurrentSession =
                 allStationRooms.length > 0 && doneRooms.length === allStationRooms.length;
 
               return (
                 <div className="space-y-3.5">
-                  {/* Selector Sesi Inspeksi (2x Sehari: Pagi & Siang) */}
-                  <div className="bg-white border-2 border-black rounded-xl p-2.5 shadow-[3px_3px_0px_#000] space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-700 px-1">
+                  {/* Segmented Session Selector */}
+                  <div className="astryx-card p-2.5 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-medium text-[#65676B] px-1">
                       <span className="flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-slate-500" />
-                        <span>Sesi Inspeksi Hari Ini (2x Sehari):</span>
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Sesi Inspeksi Hari Ini (2x Sehari)</span>
                       </span>
-                      <span className="text-[10px] text-amber-700 font-extrabold bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
-                        Catatan Tiap Sesi
+                      <span className="text-[10px] text-[#0866FF] font-semibold bg-[#E7F3FF] px-2 py-0.5 rounded-full">
+                        Catatan & Foto Tiap Sesi
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 gap-1.5 bg-[#F2F4F7] p-1 rounded-xl">
                       <button
                         type="button"
                         onClick={() => setActiveSession('PAGI')}
-                        className={`py-2 px-3 rounded-xl border-2 border-black font-black text-xs flex items-center justify-center gap-2 transition-all ${
+                        className={`astryx-btn py-2 px-3 rounded-lg text-xs gap-1.5 ${
                           activeSession === 'PAGI'
-                            ? 'bg-amber-400 text-black shadow-[2px_2px_0px_#000] -translate-y-0.5'
-                            : 'bg-slate-50 hover:bg-slate-100 text-slate-600'
+                            ? 'bg-white text-[#0866FF] shadow-sm'
+                            : 'bg-transparent text-[#65676B] hover:text-[#1C1E21]'
                         }`}
                       >
-                        <Sun className="w-4 h-4 text-amber-700" />
-                        <span>Inspeksi Pagi</span>
+                        <Sun className="w-3.5 h-3.5" />
+                        <span>Pagi</span>
                         {submittedSessions.PAGI ? (
-                          <span className="text-[10px] bg-emerald-600 text-white px-1.5 py-0.5 rounded font-black">
-                            ✓ Terkirim
+                          <span className="text-[10px] bg-[#E6F4EA] text-[#1E8E3E] px-1.5 py-0.5 rounded-md font-semibold">
+                            Terkirim
                           </span>
                         ) : (
-                          <span className="text-[10px] bg-black text-white px-1.5 py-0.5 rounded font-mono">
-                            {pagiRooms.length}/{allStationRooms.length}
+                          <span className="text-[11px] font-semibold">
+                            ({pagiRooms.length}/{allStationRooms.length})
                           </span>
                         )}
                       </button>
@@ -803,72 +909,66 @@ export default function TechnicianApp() {
                       <button
                         type="button"
                         onClick={() => setActiveSession('SIANG')}
-                        className={`py-2 px-3 rounded-xl border-2 border-black font-black text-xs flex items-center justify-center gap-2 transition-all ${
+                        className={`astryx-btn py-2 px-3 rounded-lg text-xs gap-1.5 ${
                           activeSession === 'SIANG'
-                            ? 'bg-orange-500 text-white shadow-[2px_2px_0px_#000] -translate-y-0.5'
-                            : 'bg-slate-50 hover:bg-slate-100 text-slate-600'
+                            ? 'bg-white text-[#0866FF] shadow-sm'
+                            : 'bg-transparent text-[#65676B] hover:text-[#1C1E21]'
                         }`}
                       >
-                        <Sunset className="w-4 h-4 text-white" />
-                        <span>Inspeksi Siang</span>
+                        <Sunset className="w-3.5 h-3.5" />
+                        <span>Siang</span>
                         {submittedSessions.SIANG ? (
-                          <span className="text-[10px] bg-emerald-600 text-white px-1.5 py-0.5 rounded font-black">
-                            ✓ Terkirim
+                          <span className="text-[10px] bg-[#E6F4EA] text-[#1E8E3E] px-1.5 py-0.5 rounded-md font-semibold">
+                            Terkirim
                           </span>
                         ) : (
-                          <span className="text-[10px] bg-black text-white px-1.5 py-0.5 rounded font-mono">
-                            {siangRooms.length}/{allStationRooms.length}
+                          <span className="text-[11px] font-semibold">
+                            ({siangRooms.length}/{allStationRooms.length})
                           </span>
                         )}
                       </button>
                     </div>
                   </div>
 
-                  {/* Scanner & Progress Combined Card */}
-                  <div className="bg-white border-2 border-black rounded-xl p-4 shadow-[3px_3px_0px_#000] space-y-3">
+                  {/* Scanner & Progress Card */}
+                  <div className="astryx-card p-4 space-y-3">
                     <button
                       onClick={() => setIsScannerOpen(true)}
-                      className="w-full bg-red-600 hover:bg-red-700 text-white border-2 border-black rounded-xl py-3 px-4 shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] font-black text-sm flex items-center justify-center gap-2 transition-transform"
+                      className="w-full astryx-btn astryx-btn-primary py-3 px-4 text-sm gap-2"
                     >
-                      <Camera className="w-5 h-5" />
-                      <span>Buka Kamera Scan QR Ruangan (Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'})</span>
+                      <Camera className="w-4 h-4" />
+                      <span>Scan QR Ruangan (Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'})</span>
                     </button>
 
-                    <p className="text-[11px] text-slate-500 font-medium text-center">
+                    <p className="text-[11px] text-[#65676B] text-center">
                       Arahkan kamera ke stiker QR fisik yang terpasang di ruangan
                     </p>
 
-                    {/* Progress Bar */}
-                    <div className="pt-2.5 border-t border-slate-200 space-y-1.5">
-                      <div className="flex items-center justify-between text-xs font-bold">
-                        <span className="text-slate-600">
-                          Status Progres Sesi {activeSession === 'PAGI' ? 'Pagi 🌅' : 'Siang ☀️'}:
+                    <div className="pt-2.5 border-t border-[#E4E6EB] space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[#65676B] font-medium">
+                          Progres Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
                         </span>
-                        <span className="text-slate-900 font-black">
+                        <span className="text-[#1C1E21] font-bold">
                           {doneRooms.length} / {allStationRooms.length} Ruangan ({progressPercent}%)
                         </span>
                       </div>
-                      <div className="w-full h-2.5 bg-slate-100 border border-slate-300 rounded-full overflow-hidden">
+                      <div className="w-full h-2 bg-[#E4E6EB] rounded-full overflow-hidden">
                         <div
-                          className="h-full bg-emerald-500 rounded-full transition-all duration-300"
+                          className="h-full bg-[#1E8E3E] rounded-full transition-all duration-300 ease-out"
                           style={{ width: `${progressPercent}%` }}
                         />
                       </div>
                     </div>
                   </div>
 
-                  {/* ============================================================== */}
-                  {/* DAFTAR 1: RUANGAN BELUM DIISI */}
-                  {/* ============================================================== */}
-                  <div className="bg-white border-2 border-black rounded-xl p-4 shadow-[3px_3px_0px_#000] space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0"></span>
-                        <h3 className="font-extrabold text-xs uppercase tracking-wider text-slate-900">
-                          Ruangan Belum Diisi - Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} ({uncompletedRooms.length})
-                        </h3>
-                      </div>
-                      <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  {/* DAFTAR 1: BELUM DIINSPEKSI */}
+                  <div className="astryx-card p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold text-xs text-[#1C1E21]">
+                        Belum Diinspeksi ({uncompletedRooms.length})
+                      </h3>
+                      <span className="text-[10px] font-semibold text-[#B45309] bg-[#FEF3C7] px-2.5 py-0.5 rounded-full">
                         Wajib Scan QR
                       </span>
                     </div>
@@ -884,65 +984,60 @@ export default function TechnicianApp() {
                           return (
                             <div
                               key={room.id}
-                              className="p-3 border border-slate-200 rounded-xl bg-slate-50/70 flex items-center justify-between gap-3 shadow-sm"
+                              className="p-3 border border-[#E4E6EB] rounded-xl bg-[#F7F8FA] flex items-center justify-between gap-3"
                             >
                               <div className="min-w-0">
-                                <div className="font-bold text-sm text-slate-900 truncate flex items-center gap-1.5">
+                                <div className="font-semibold text-sm text-[#1C1E21] truncate flex items-center gap-1.5">
                                   <span>{room.name}</span>
                                   {isOtherDone && (
-                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 border border-emerald-300 px-1.5 py-0.2 rounded shrink-0">
-                                      ✓ {otherSession} Selesai
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1E8E3E] bg-[#E6F4EA] px-1.5 py-0.5 rounded-md shrink-0">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      {otherSession}
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                                  {room.items?.length || 0} Perangkat
+                                <div className="text-[11px] text-[#65676B] mt-0.5">
+                                  {room.items?.length || 0} Perangkat {room.location ? `• ${room.location}` : ''}
                                 </div>
                               </div>
 
-                              <div className="shrink-0 flex items-center gap-1.5 text-[11px] font-bold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1.5 rounded-lg">
-                                <QrCode className="w-3.5 h-3.5 text-slate-500" />
+                              <div className="shrink-0 flex items-center gap-1 text-[11px] font-semibold text-[#0866FF] bg-[#E7F3FF] px-2.5 py-1.5 rounded-lg">
+                                <QrCode className="w-3.5 h-3.5" />
                                 <span>Scan QR</span>
                               </div>
                             </div>
                           );
                         })
                       ) : allStationRooms.length === 0 ? (
-                        <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-xs font-semibold text-center text-amber-900">
+                        <div className="p-3 bg-[#FEF3C7] rounded-xl text-xs font-medium text-center text-[#B45309]">
                           Belum ada ruangan di stasiun ini. Silakan buka menu{' '}
-                          <Link href="/admin" className="underline font-bold text-red-600">
+                          <Link href="/admin" className="underline font-bold">
                             Admin
                           </Link>{' '}
                           untuk generate ruangan.
                         </div>
                       ) : (
-                        <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-lg text-center space-y-1">
-                          <CheckCircle2 className="w-5 h-5 text-emerald-600 mx-auto" />
-                          <p className="text-xs font-extrabold text-emerald-900">
-                            Semua Ruangan Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} Telah Selesai!
+                        <div className="p-3.5 bg-[#E6F4EA] rounded-xl text-center space-y-1">
+                          <CheckCircle2 className="w-5 h-5 text-[#1E8E3E] mx-auto" />
+                          <p className="text-xs font-bold text-[#137333]">
+                            Semua Ruangan Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} Selesai
                           </p>
-                          <p className="text-[11px] text-emerald-700">
-                            {activeSession === 'PAGI'
-                              ? 'Seluruh ruangan sesi pagi sudah diinspeksi. Lengkapi catatan utama sesi pagi lalu klik submit di bawah.'
-                              : 'Seluruh ruangan sesi siang sudah diinspeksi. Lengkapi catatan utama sesi siang lalu klik submit di bawah.'}
+                          <p className="text-[11px] text-[#1E8E3E]">
+                            Unggah foto bukti inspeksi dan lengkapi catatan di bawah untuk mengirim.
                           </p>
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {/* ============================================================== */}
-                  {/* DAFTAR 2: RUANGAN SELESAI DIINSPEKSI */}
-                  {/* ============================================================== */}
-                  <div className="bg-white border-2 border-black rounded-xl p-4 shadow-[3px_3px_0px_#000] space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0"></span>
-                        <h3 className="font-extrabold text-xs uppercase tracking-wider text-slate-900">
-                          Ruangan Selesai Diinspeksi - Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} ({doneRooms.length})
-                        </h3>
-                      </div>
-                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                  {/* DAFTAR 2: SELESAI DIINSPEKSI */}
+                  <div className="astryx-card p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-bold text-xs text-[#1C1E21]">
+                        Selesai Diinspeksi ({doneRooms.length})
+                      </h3>
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#1E8E3E] bg-[#E6F4EA] px-2.5 py-0.5 rounded-full">
+                        <CheckCircle2 className="w-3 h-3" />
                         Terkunci
                       </span>
                     </div>
@@ -953,45 +1048,35 @@ export default function TechnicianApp() {
                           const completedData = completedRooms.find(
                             (cr) => cr.room_id === room.id && cr.session === activeSession
                           );
-                          const otherSession = activeSession === 'PAGI' ? 'SIANG' : 'PAGI';
-                          const otherData = completedRooms.find(
-                            (cr) => cr.room_id === room.id && cr.session === otherSession
-                          );
                           const isStationArea = room.name.trim().toLowerCase() === 'station area';
 
                           return (
                             <div
                               key={room.id}
-                              className="p-3 border border-emerald-300 rounded-xl bg-emerald-50/70 flex items-center justify-between gap-3 shadow-sm"
+                              className="p-3 border border-[#BBF7D0] rounded-xl bg-[#F0FDF4] flex items-center justify-between gap-3"
                             >
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                  <span className="font-bold text-sm text-slate-900 truncate">
+                                <div className="flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-4 h-4 text-[#1E8E3E] shrink-0" />
+                                  <span className="font-semibold text-sm text-[#1C1E21] truncate">
                                     {room.name}
                                   </span>
-                                  <span className={`text-[10px] font-black px-1.5 py-0.2 rounded border ${
-                                    activeSession === 'PAGI'
-                                      ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                      : 'bg-orange-100 text-orange-900 border-orange-300'
-                                  }`}>
-                                    {activeSession === 'PAGI' ? '🌅 Pagi' : '☀️ Siang'}
-                                  </span>
-                                  {otherData && (
-                                    <span className="text-[10px] font-bold bg-white text-emerald-800 border border-emerald-300 px-1.5 py-0.2 rounded">
-                                      + {otherSession}
-                                    </span>
-                                  )}
                                 </div>
 
-                                <div className="text-[11px] text-slate-600 font-medium pl-5.5 mt-0.5">
+                                <div className="text-[11px] text-[#65676B] mt-0.5 flex items-center gap-2 pl-5.5 flex-wrap">
                                   {!isStationArea && completedData?.temperature !== undefined && completedData?.temperature !== null ? (
-                                    <span>
-                                      🌡️ {completedData.temperature}°C • 💧 {completedData.humidity}% • {completedData?.items?.length || room.items?.length || 0} Perangkat
-                                    </span>
-                                  ) : (
-                                    <span>{completedData?.items?.length || room.items?.length || 0} Perangkat</span>
-                                  )}
+                                    <>
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <Thermometer className="w-3 h-3 text-[#E41E3F]" />
+                                        {completedData.temperature}°C
+                                      </span>
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <Droplets className="w-3 h-3 text-[#0866FF]" />
+                                        {completedData.humidity}%
+                                      </span>
+                                    </>
+                                  ) : null}
+                                  <span>{completedData?.items?.length || room.items?.length || 0} Perangkat</span>
                                 </div>
                               </div>
 
@@ -1000,153 +1085,252 @@ export default function TechnicianApp() {
                                 onClick={() =>
                                   showAlert(
                                     'error',
-                                    `🔒 Ruangan "${room.name}" sudah berstatus SELESAI untuk Sesi ${activeSession} dan terkunci.`
+                                    `Ruangan "${room.name}" sudah berstatus selesai untuk Sesi ${activeSession} dan terkunci.`
                                   )
                                 }
-                                className="shrink-0 text-[11px] font-bold px-2.5 py-1 bg-white text-slate-600 border border-slate-300 hover:border-slate-500 rounded-lg flex items-center gap-1 shadow-sm"
+                                className="astryx-btn shrink-0 text-[11px] font-semibold px-2.5 py-1 bg-white text-[#65676B] border border-[#E4E6EB] rounded-lg gap-1"
                               >
-                                <Lock className="w-3 h-3 text-slate-400" />
+                                <Lock className="w-3 h-3" />
                                 <span>Selesai</span>
                               </button>
                             </div>
                           );
                         })
                       ) : (
-                        <div className="p-3 bg-slate-50 border border-dashed border-slate-300 rounded-lg text-center text-xs text-slate-500">
+                        <div className="p-3 bg-[#F7F8FA] border border-dashed border-[#DADDE1] rounded-xl text-center text-xs text-[#65676B]">
                           Belum ada ruangan yang selesai diinspeksi pada Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}.
                         </div>
                       )}
                     </div>
                   </div>
 
-                  {/* KARTU SUBMIT HASIL SESI INSPEKSI & CATATAN UTAMA (PAGI / SIANG) */}
-                  <div className="bg-white border-2 border-black rounded-xl p-4 shadow-[3px_3px_0px_#000] space-y-3">
-                    <div className="border-b border-slate-200 pb-2">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${
-                          activeSession === 'PAGI'
-                            ? 'bg-amber-100 text-amber-900 border-amber-300'
-                            : 'bg-orange-100 text-orange-900 border-orange-300'
-                        }`}>
-                          SESI {activeSession === 'PAGI' ? 'PAGI 🌅' : 'SIANG ☀️'}
+                  {/* SUBMIT SESI & WAJIB UPLOAD FOTO BUKTI */}
+                  <div className="astryx-card p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
+                          {activeSession === 'PAGI' ? (
+                            <Sun className="w-3 h-3" />
+                          ) : (
+                            <Sunset className="w-3 h-3" />
+                          )}
+                          Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
                         </span>
-                        {submittedSessions[activeSession] ? (
-                          <span className="text-[10px] font-black text-emerald-700 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Tersimpan di Database (Terkunci)
-                          </span>
-                        ) : isAllRoomsDoneInCurrentSession ? (
-                          <span className="text-[10px] font-bold text-emerald-700 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            {doneRooms.length}/{allStationRooms.length} Ruangan Siap Kirim
-                          </span>
-                        ) : null}
                       </div>
-                      <h3 className="font-extrabold text-sm text-slate-900">
-                        Submit Sesi {activeSession === 'PAGI' ? 'Inspeksi Pagi & Catatan 🌅' : 'Inspeksi Siang & Catatan ☀️'}
-                      </h3>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Submit checklist seluruh ruangan beserta Catatan Utama Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} dalam 1 kali kirim.
-                      </p>
+                      {submittedSessions[activeSession] ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#1E8E3E] bg-[#E6F4EA] px-2.5 py-0.5 rounded-full">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Tersimpan
+                        </span>
+                      ) : isAllRoomsDoneInCurrentSession ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E8E3E]">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {doneRooms.length}/{allStationRooms.length} Siap Kirim
+                        </span>
+                      ) : null}
                     </div>
 
                     <div>
-                      {submittedSessions[activeSession] ? (
-                        <div className="space-y-3">
-                          <div className="p-3 bg-emerald-50 border-2 border-emerald-400 rounded-xl flex items-start gap-2.5">
-                            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                            <div className="text-xs">
-                              <p className="font-extrabold text-emerald-900">
-                                Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} Telah Disubmit ke Server!
-                              </p>
-                              <p className="text-emerald-800 text-[11px] mt-0.5">
-                                Seluruh data inspeksi ruangan dan catatan utama sesi ini sudah tersimpan dan terkunci agar tidak terkirim dua kali.
-                              </p>
-                            </div>
-                          </div>
+                      <h3 className="font-bold text-sm text-[#1C1E21]">
+                        Submit Sesi Inspeksi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
+                      </h3>
+                      <p className="text-[11px] text-[#65676B] mt-0.5">
+                        Wajib menyertakan foto bukti inspeksi dan catatan utama sesi.
+                      </p>
+                    </div>
 
-                          {/* Catatan Utama yang tersimpan dengan opsi edit jika diperlukan */}
-                          <div className="space-y-1.5">
-                            <label className="block text-xs font-bold text-slate-700">
-                              Catatan Utama Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} (Tersimpan):
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={activeSession === 'PAGI' ? pagiNotes : siangNotes}
-                              onChange={(e) =>
-                                activeSession === 'PAGI'
-                                  ? setPagiNotes(e.target.value)
-                                  : setSiangNotes(e.target.value)
-                              }
-                              placeholder={`Tuliskan catatan utama Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'}...`}
-                              className="w-full border-2 border-slate-300 focus:border-red-600 rounded-xl p-3 text-xs font-medium outline-none transition-colors"
-                            />
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                disabled={isSubmitting}
-                                onClick={handleUpdateSessionNotes}
-                                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white border-2 border-black rounded-xl text-xs py-2.5 font-bold flex items-center justify-center gap-1.5 shadow-[2px_2px_0px_#000]"
-                              >
-                                {isSubmitting ? <span>Menyimpan...</span> : <span>Perbarui Catatan Sesi Ini (Edit)</span>}
-                              </button>
-                              {activeSession === 'PAGI' && (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveSession('SIANG')}
-                                  className="flex-1 bg-orange-500 hover:bg-orange-600 text-white border-2 border-black rounded-xl text-xs py-2.5 font-black flex items-center justify-center gap-1.5 shadow-[2px_2px_0px_#000]"
-                                >
-                                  <Sunset className="w-3.5 h-3.5" />
-                                  <span>Buka Sesi Siang ☀️</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      ) : isAllRoomsDoneInCurrentSession ? (
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-black text-slate-900 mb-1">
-                              Catatan Utama Sesi {activeSession === 'PAGI' ? 'Pagi 🌅' : 'Siang ☀️'} (Wajib/Opsional):
-                            </label>
-                            <textarea
-                              rows={3}
-                              value={activeSession === 'PAGI' ? pagiNotes : siangNotes}
-                              onChange={(e) =>
-                                activeSession === 'PAGI'
-                                  ? setPagiNotes(e.target.value)
-                                  : setSiangNotes(e.target.value)
-                              }
-                              placeholder={`Contoh: Perangkat IT, temperatur dan kebersihan ruangan stasiun pada Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} berjalan normal...`}
-                              className="w-full border-2 border-slate-300 focus:border-red-600 rounded-xl p-3 text-xs font-medium outline-none transition-colors"
-                            />
-                            <p className="text-[10px] text-slate-500 mt-0.5">
-                              Catatan utama ini akan disematkan pada seluruh data inspeksi Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}.
+                    {submittedSessions[activeSession] ? (
+                      <div className="space-y-3">
+                        <div className="p-3 bg-[#E6F4EA] rounded-xl flex items-start gap-2.5">
+                          <CheckCircle2 className="w-4 h-4 text-[#1E8E3E] shrink-0 mt-0.5" />
+                          <div className="text-xs">
+                            <p className="font-bold text-[#137333]">
+                              Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} Telah Disubmit
+                            </p>
+                            <p className="text-[#1E8E3E] text-[11px] mt-0.5">
+                              Data ruangan, foto bukti, dan catatan utama telah tersimpan di database.
                             </p>
                           </div>
+                        </div>
 
-                          <button
-                            type="button"
-                            disabled={isSubmitting}
-                            onClick={handleSubmitStationInspection}
-                            className="w-full bg-red-600 hover:bg-red-700 text-white border-2 border-black rounded-xl text-xs py-3 font-extrabold flex items-center justify-center gap-1.5 shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] transition-transform"
-                          >
-                            {isSubmitting ? (
-                              <span>Menyimpan ke Server...</span>
-                            ) : (
-                              <>
-                                <Send className="w-4 h-4" />
-                                <span>Submit Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} & Catatan ({doneRooms.length} Ruangan)</span>
-                              </>
+                        {activePhoto?.previewUrl && (
+                          <div className="rounded-xl overflow-hidden border border-[#E4E6EB] bg-[#F7F8FA]">
+                            <img
+                              src={activePhoto.previewUrl}
+                              alt="Foto Bukti Tersimpan"
+                              className="w-full h-36 object-cover"
+                            />
+                          </div>
+                        )}
+
+                        <div className="space-y-2">
+                          <label className="block text-xs font-semibold text-[#1C1E21]">
+                            Catatan Utama (Tersimpan)
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={activeSession === 'PAGI' ? pagiNotes : siangNotes}
+                            onChange={(e) =>
+                              activeSession === 'PAGI'
+                                ? setPagiNotes(e.target.value)
+                                : setSiangNotes(e.target.value)
+                            }
+                            placeholder={`Tuliskan catatan utama Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'}...`}
+                            className="astryx-input text-xs"
+                          />
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={isSubmitting}
+                              onClick={handleUpdateSessionNotes}
+                              className="flex-1 astryx-btn astryx-btn-primary text-xs py-2.5 gap-1.5"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>{isSubmitting ? 'Menyimpan...' : 'Perbarui Catatan'}</span>
+                            </button>
+                            {activeSession === 'PAGI' && (
+                              <button
+                                type="button"
+                                onClick={() => setActiveSession('SIANG')}
+                                className="flex-1 astryx-btn astryx-btn-secondary text-xs py-2.5 gap-1.5"
+                              >
+                                <Sunset className="w-3.5 h-3.5" />
+                                <span>Buka Sesi Siang</span>
+                              </button>
                             )}
-                          </button>
+                          </div>
                         </div>
-                      ) : (
-                        <div className="bg-slate-50 border border-slate-300 rounded-xl p-3 text-center text-xs text-slate-600 font-medium">
-                          Submit sesi {activeSession === 'PAGI' ? 'pagi' : 'siang'} dapat dilakukan setelah <b>seluruh ruangan ({doneRooms.length} / {allStationRooms.length})</b> selesai diinspeksi.
+                      </div>
+                    ) : isAllRoomsDoneInCurrentSession ? (
+                      <div className="space-y-3">
+                        {/* Mandatory Photo Upload */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <label className="text-xs font-semibold text-[#1C1E21] flex items-center gap-1.5">
+                              <ImageIcon className="w-3.5 h-3.5 text-[#0866FF]" />
+                              <span>Foto Bukti Inspeksi (Wajib)</span>
+                            </label>
+                            {activePhoto?.optimizedSize && (
+                              <span className="text-[10px] font-semibold text-[#1E8E3E] bg-[#E6F4EA] px-2 py-0.5 rounded-full">
+                                Terkompresi {formatBytes(activePhoto.optimizedSize)}
+                              </span>
+                            )}
+                          </div>
+
+                          <input
+                            ref={photoInputRef}
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            onChange={handlePhotoSelected}
+                            className="hidden"
+                          />
+
+                          {activePhoto ? (
+                            <div className="relative rounded-xl overflow-hidden border border-[#E4E6EB] bg-[#F7F8FA]">
+                              <img
+                                src={activePhoto.previewUrl}
+                                alt="Preview Bukti Inspeksi"
+                                className="w-full h-44 object-cover"
+                              />
+                              <div className="absolute bottom-2 right-2 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => photoInputRef.current?.click()}
+                                  disabled={isUploadingPhoto}
+                                  className="astryx-btn bg-white/95 text-[#1C1E21] text-[11px] px-2.5 py-1.5 rounded-lg shadow-sm border border-[#E4E6EB] gap-1"
+                                >
+                                  <Camera className="w-3.5 h-3.5" />
+                                  <span>Ganti</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleRemovePhoto}
+                                  className="astryx-btn bg-[#E41E3F] text-white text-[11px] px-2.5 py-1.5 rounded-lg shadow-sm gap-1"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isUploadingPhoto}
+                              onClick={() => photoInputRef.current?.click()}
+                              className="w-full astryx-btn flex-col gap-1.5 py-5 px-4 border-2 border-dashed border-[#DADDE1] hover:border-[#0866FF] bg-[#F7F8FA] hover:bg-[#E7F3FF]/40 rounded-xl text-center"
+                            >
+                              {isUploadingPhoto ? (
+                                <>
+                                  <Loader2 className="w-6 h-6 text-[#0866FF] animate-spin" />
+                                  <span className="text-xs font-semibold text-[#1C1E21]">
+                                    Mengoptimasi & Mengunggah Foto...
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="w-9 h-9 rounded-full bg-[#E7F3FF] text-[#0866FF] flex items-center justify-center">
+                                    <Upload className="w-4 h-4" />
+                                  </div>
+                                  <span className="text-xs font-semibold text-[#1C1E21]">
+                                    Ambil atau Unggah Foto Bukti
+                                  </span>
+                                  <span className="text-[10px] text-[#65676B]">
+                                    Otomatis dioptimasi agar hemat penyimpanan & tetap jelas
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          )}
                         </div>
-                      )}
-                    </div>
+
+                        {/* Notes */}
+                        <div>
+                          <label className="block text-xs font-semibold text-[#1C1E21] mb-1">
+                            Catatan Utama Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} (Opsional)
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={activeSession === 'PAGI' ? pagiNotes : siangNotes}
+                            onChange={(e) =>
+                              activeSession === 'PAGI'
+                                ? setPagiNotes(e.target.value)
+                                : setSiangNotes(e.target.value)
+                            }
+                            placeholder={`Contoh: Perangkat IT, temperatur dan kebersihan ruangan pada Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} berjalan normal...`}
+                            className="astryx-input text-xs"
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={isSubmitting || isUploadingPhoto || !activePhoto?.uploadedUrl}
+                          onClick={handleSubmitStationInspection}
+                          className="w-full astryx-btn astryx-btn-primary text-xs py-3 gap-2"
+                        >
+                          {isSubmitting ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              <span>Menyimpan ke Server...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Send className="w-4 h-4" />
+                              <span>
+                                Submit Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} ({doneRooms.length} Ruangan)
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="bg-[#F7F8FA] border border-[#E4E6EB] rounded-xl p-3 text-center text-xs text-[#65676B]">
+                        Submit sesi {activeSession === 'PAGI' ? 'pagi' : 'siang'} tersedia setelah{' '}
+                        <span className="font-semibold text-[#1C1E21]">
+                          seluruh ruangan ({doneRooms.length} / {allStationRooms.length})
+                        </span>{' '}
+                        selesai diinspeksi.
+                      </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1156,55 +1340,55 @@ export default function TechnicianApp() {
             {/* SCREEN B: ROOM INSPECTION FORM */}
             {/* ============================================================ */}
             {currentInspectingRoom && (
-              <div className="bg-white border-2 border-black rounded-2xl p-4 shadow-[3px_3px_0px_#000] space-y-4">
-                {/* Header Room Info */}
-                <div className="border-b border-slate-200 pb-3">
-                  <div className="flex items-center justify-between mb-1.5">
+              <div className="astryx-card p-4 space-y-4 animate-astryx-in">
+                <div className="border-b border-[#E4E6EB] pb-3 space-y-1.5">
+                  <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[10px] font-extrabold bg-red-100 text-red-900 border border-red-300 px-2 py-0.5 rounded-full">
-                        FORM RUANGAN
+                      <span className="text-[10px] font-semibold bg-[#E7F3FF] text-[#0866FF] px-2.5 py-0.5 rounded-full">
+                        Form Ruangan
                       </span>
-                      <span className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
-                        activeSession === 'PAGI'
-                          ? 'bg-amber-100 text-amber-900 border-amber-300'
-                          : 'bg-orange-100 text-orange-900 border-orange-300'
-                      }`}>
-                        {activeSession === 'PAGI' ? '🌅 Sesi Pagi' : '☀️ Sesi Siang'}
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
+                        {activeSession === 'PAGI' ? (
+                          <Sun className="w-3 h-3" />
+                        ) : (
+                          <Sunset className="w-3 h-3" />
+                        )}
+                        Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setCurrentInspectingRoom(null)}
-                      className="text-xs font-bold text-slate-600 hover:text-black underline"
+                      className="astryx-btn text-xs font-semibold text-[#65676B] hover:text-[#1C1E21] gap-1 px-2 py-1 rounded-lg hover:bg-[#F2F4F7]"
                     >
-                      ← Kembali
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Kembali</span>
                     </button>
                   </div>
-                  <h2 className="text-lg font-black uppercase text-slate-900 tracking-tight">
+                  <h2 className="text-lg font-bold text-[#1C1E21]">
                     {currentInspectingRoom.name}
                   </h2>
-                  <p className="text-xs text-slate-500 font-medium">
-                    Stasiun {currentStation?.name} [{currentStation?.code}] {currentInspectingRoom.location && `• ${currentInspectingRoom.location}`}
+                  <p className="text-xs text-[#65676B]">
+                    Stasiun {currentStation?.name} [{currentStation?.code}]
+                    {currentInspectingRoom.location ? ` • ${currentInspectingRoom.location}` : ''}
                   </p>
                 </div>
 
                 <form onSubmit={handleSaveRoomInspection} className="space-y-4">
-                  {/* Climate Parameters: Suhu & Kelembapan (Kecuali nama ruangan 'Station Area') */}
                   {currentInspectingRoom.name.trim().toLowerCase() === 'station area' ? null : (
-                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                      <div className="flex items-center gap-1.5 pb-1">
-                        <Thermometer className="w-4 h-4 text-red-600" />
-                        <h4 className="font-extrabold text-xs text-slate-900">
-                          Suhu & Kelembapan Lingkungan (Desimal)
+                    <div className="p-3.5 bg-[#F7F8FA] border border-[#E4E6EB] rounded-xl space-y-3">
+                      <div className="flex items-center gap-1.5">
+                        <Thermometer className="w-4 h-4 text-[#E41E3F]" />
+                        <h4 className="font-semibold text-xs text-[#1C1E21]">
+                          Suhu & Kelembapan Lingkungan
                         </h4>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3">
-                        {/* Suhu */}
-                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-sm">
-                          <label className="block text-[11px] font-bold text-slate-600 mb-1 flex items-center gap-1">
-                            <Thermometer className="w-3.5 h-3.5 text-red-600" />
-                            Suhu (°C)
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="bg-white p-2.5 rounded-xl border border-[#DADDE1]">
+                          <label className="text-[11px] font-semibold text-[#65676B] mb-1 flex items-center justify-center gap-1">
+                            <Thermometer className="w-3.5 h-3.5 text-[#E41E3F]" />
+                            <span>Suhu (°C)</span>
                           </label>
                           <input
                             type="number"
@@ -1212,19 +1396,18 @@ export default function TechnicianApp() {
                             placeholder="21.5"
                             value={tempInput}
                             onChange={(e) => setTempInput(e.target.value)}
-                            className="w-full text-center text-lg font-black border border-slate-300 focus:border-red-600 rounded-lg p-1.5 outline-none"
+                            className="w-full text-center text-lg font-bold text-[#1C1E21] border border-[#E4E6EB] focus:border-[#0866FF] rounded-lg p-1.5 outline-none transition-colors"
                             required
                           />
-                          <span className="text-[10px] text-slate-400 font-medium block text-center mt-1">
+                          <span className="text-[10px] text-[#8A8D91] block text-center mt-1">
                             Normal: 18.0 - 24.0 °C
                           </span>
                         </div>
 
-                        {/* Kelembapan */}
-                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-sm">
-                          <label className="block text-[11px] font-bold text-slate-600 mb-1 flex items-center gap-1">
-                            <Droplets className="w-3.5 h-3.5 text-blue-600" />
-                            Kelembapan (%)
+                        <div className="bg-white p-2.5 rounded-xl border border-[#DADDE1]">
+                          <label className="text-[11px] font-semibold text-[#65676B] mb-1 flex items-center justify-center gap-1">
+                            <Droplets className="w-3.5 h-3.5 text-[#0866FF]" />
+                            <span>Kelembapan (%)</span>
                           </label>
                           <input
                             type="number"
@@ -1232,10 +1415,10 @@ export default function TechnicianApp() {
                             placeholder="55.0"
                             value={humInput}
                             onChange={(e) => setHumInput(e.target.value)}
-                            className="w-full text-center text-lg font-black border border-slate-300 focus:border-blue-600 rounded-lg p-1.5 outline-none"
+                            className="w-full text-center text-lg font-bold text-[#1C1E21] border border-[#E4E6EB] focus:border-[#0866FF] rounded-lg p-1.5 outline-none transition-colors"
                             required
                           />
-                          <span className="text-[10px] text-slate-400 font-medium block text-center mt-1">
+                          <span className="text-[10px] text-[#8A8D91] block text-center mt-1">
                             Normal: 45.0 - 65.0 %
                           </span>
                         </div>
@@ -1243,16 +1426,13 @@ export default function TechnicianApp() {
                     </div>
                   )}
 
-                  {/* Checklist Perangkat / Items */}
                   <div className="space-y-2.5">
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-                      <h4 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
-                        <ClipboardCheck className="w-4 h-4 text-red-600" />
-                        Checklist Perangkat ({currentInspectingRoom.items?.length || 0})
+                    <div className="flex items-center justify-between border-b border-[#E4E6EB] pb-2">
+                      <h4 className="font-bold text-xs text-[#1C1E21] flex items-center gap-1.5">
+                        <ClipboardCheck className="w-4 h-4 text-[#0866FF]" />
+                        <span>Checklist Perangkat ({currentInspectingRoom.items?.length || 0})</span>
                       </h4>
-                      <span className="text-[11px] font-medium text-slate-500">
-                        Pilih status:
-                      </span>
+                      <span className="text-[11px] text-[#65676B]">Pilih status:</span>
                     </div>
 
                     {currentInspectingRoom.items && currentInspectingRoom.items.length > 0 ? (
@@ -1264,26 +1444,29 @@ export default function TechnicianApp() {
                           return (
                             <div
                               key={itm.id}
-                              className={`p-3 rounded-xl border transition-all ${
+                              className={`p-3 rounded-xl border transition-colors ${
                                 isNormal
-                                  ? 'bg-white border-slate-200'
-                                  : 'bg-red-50/70 border-red-300'
+                                  ? 'bg-white border-[#E4E6EB]'
+                                  : 'bg-[#FEF2F2] border-[#FCA5A5]'
                               }`}
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-xs text-slate-900">
+                                <span
+                                  className={`font-semibold text-xs ${
+                                    isNormal ? 'text-[#1C1E21]' : 'text-[#991B1B]'
+                                  }`}
+                                >
                                   {itm.name}
                                 </span>
 
-                                {/* Toggle Buttons */}
                                 <div className="flex gap-1.5 shrink-0">
                                   <button
                                     type="button"
                                     onClick={() => toggleItemStatus(itm.id, 'NORMAL')}
-                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                                    className={`astryx-btn px-3 py-1.5 text-xs rounded-lg ${
                                       isNormal
-                                        ? 'bg-emerald-600 text-white shadow-sm'
-                                        : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                        ? 'bg-[#1E8E3E] text-white'
+                                        : 'bg-[#F2F4F7] text-[#65676B] hover:bg-[#E4E6EB]'
                                     }`}
                                   >
                                     Normal
@@ -1291,10 +1474,10 @@ export default function TechnicianApp() {
                                   <button
                                     type="button"
                                     onClick={() => toggleItemStatus(itm.id, 'ABNORMAL')}
-                                    className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                                    className={`astryx-btn px-3 py-1.5 text-xs rounded-lg ${
                                       !isNormal
-                                        ? 'bg-red-600 text-white shadow-sm'
-                                        : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                                        ? 'bg-[#E41E3F] text-white'
+                                        : 'bg-[#F2F4F7] text-[#65676B] hover:bg-[#E4E6EB]'
                                     }`}
                                   >
                                     Abnormal
@@ -1306,24 +1489,23 @@ export default function TechnicianApp() {
                         })}
                       </div>
                     ) : (
-                      <p className="text-xs text-slate-400 italic text-center py-3 bg-slate-50 rounded-lg border border-slate-200">
+                      <p className="text-xs text-[#65676B] italic text-center py-3 bg-[#F7F8FA] rounded-xl border border-[#E4E6EB]">
                         Tidak ada item terdaftar pada ruangan ini.
                       </p>
                     )}
                   </div>
 
-                  {/* Actions */}
-                  <div className="flex gap-2 pt-2">
+                  <div className="flex gap-2 pt-1">
                     <button
                       type="submit"
-                      className="flex-1 bg-red-600 hover:bg-red-700 text-white border-2 border-black rounded-xl text-xs py-3 font-extrabold shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] transition-transform"
+                      className="flex-1 astryx-btn astryx-btn-primary text-xs py-3"
                     >
-                      Simpan Inspeksi Ruangan (Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'})
+                      Simpan Inspeksi ({activeSession === 'PAGI' ? 'Pagi' : 'Siang'})
                     </button>
                     <button
                       type="button"
                       onClick={() => setCurrentInspectingRoom(null)}
-                      className="px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 rounded-xl text-xs py-3 font-bold transition-colors"
+                      className="astryx-btn astryx-btn-secondary px-4 text-xs py-3"
                     >
                       Batal
                     </button>

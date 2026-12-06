@@ -2,129 +2,155 @@
 
 @layer base {
   :root {
-    --brutal-black: #000000;
-    --brutal-white: #ffffff;
-    --brutal-red: #dc2626;
-    --brutal-red-dark: #b91c1c;
-    --brutal-yellow: #facc15;
-    --brutal-green: #16a34a;
-    --brutal-gray: #f4f4f5;
+    --astryx-canvas: #f0f2f5;
+    --astryx-surface: #ffffff;
+    --astryx-surface-muted: #f7f8fa;
+    --astryx-surface-pill: #f2f4f7;
+    --astryx-border-subtle: #e4e6eb;
+    --astryx-border-input: #dadde1;
+    --astryx-text-primary: #1c1e21;
+    --astryx-text-secondary: #65676b;
+    --astryx-text-tertiary: #8a8d91;
+    --astryx-accent: #0866ff;
+    --astryx-accent-hover: #0055e0;
+    --astryx-accent-soft: #e7f3ff;
+    --astryx-success: #1e8e3e;
+    --astryx-success-soft: #e6f4ea;
+    --astryx-warning: #b45309;
+    --astryx-warning-soft: #fef3c7;
+    --astryx-danger: #e41e3f;
+    --astryx-danger-soft: #fef2f2;
   }
 
   body {
-    background-color: #f8fafc;
-    color: #000000;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--astryx-canvas);
+    color: var(--astryx-text-primary);
+    font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     -webkit-tap-highlight-color: transparent;
   }
 }
 
-/* Neo-Brutalism Utility Classes (Ergonomic Mobile Edition) */
-.brutal-card {
-  background-color: #ffffff;
-  border: 2px solid #000000;
-  border-radius: 14px;
-  box-shadow: 3px 3px 0px 0px #000000;
-  transition: all 0.15s ease-in-out;
-}
-
-.brutal-card-lg {
-  background-color: #ffffff;
-  border: 2px solid #000000;
+/* Astryx by Meta — Surface, Input & Button Primitives */
+.astryx-card {
+  background-color: var(--astryx-surface);
+  border: 1px solid var(--astryx-border-subtle);
   border-radius: 16px;
-  box-shadow: 4px 4px 0px 0px #000000;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  transition: box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 180ms ease;
 }
 
-.brutal-card-red {
-  background-color: #dc2626;
-  color: #ffffff;
-  border: 2px solid #000000;
-  border-radius: 14px;
-  box-shadow: 3px 3px 0px 0px #000000;
-}
-
-.brutal-btn {
+.astryx-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-  padding: 0.75rem 1.25rem;
-  border: 2px solid #000000;
-  border-radius: 12px;
-  box-shadow: 3px 3px 0px 0px #000000;
-  cursor: pointer;
-  transition: transform 0.08s ease, box-shadow 0.08s ease;
-  user-select: none;
-}
-
-.brutal-btn:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: 4px 4px 0px 0px #000000;
-}
-
-.brutal-btn:active {
-  transform: translate(2px, 2px);
-  box-shadow: 1px 1px 0px 0px #000000;
-}
-
-.brutal-btn-primary {
-  background-color: #dc2626;
-  color: #ffffff;
-}
-.brutal-btn-primary:hover {
-  background-color: #ef4444;
-}
-
-.brutal-btn-secondary {
-  background-color: #ffffff;
-  color: #000000;
-}
-.brutal-btn-secondary:hover {
-  background-color: #f4f4f5;
-}
-
-.brutal-btn-black {
-  background-color: #000000;
-  color: #ffffff;
-}
-.brutal-btn-black:hover {
-  background-color: #1f2937;
-}
-
-.brutal-btn-green {
-  background-color: #16a34a;
-  color: #ffffff;
-}
-
-.brutal-badge {
-  display: inline-flex;
-  align-items: center;
-  font-weight: 800;
-  font-size: 0.7rem;
-  letter-spacing: 0.02em;
-  padding: 0.2rem 0.55rem;
-  border: 1.5px solid #000000;
-  border-radius: 8px;
-  box-shadow: 1.5px 1.5px 0px 0px #000000;
-}
-
-.brutal-input {
-  width: 100%;
-  border: 2px solid #000000;
+  font-weight: 600;
   border-radius: 10px;
-  background-color: #ffffff;
-  padding: 0.75rem 1rem;
-  font-weight: 700;
-  font-size: 0.95rem;
-  box-shadow: 2px 2px 0px 0px #000000;
-  outline: none;
-  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    opacity 150ms ease;
 }
 
-.brutal-input:focus {
-  box-shadow: 3px 3px 0px 0px #dc2626;
-  border-color: #dc2626;
+.astryx-btn:hover:not(:disabled) {
+  transform: translateY(-0.5px);
+}
+
+.astryx-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.astryx-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.astryx-btn-primary {
+  background-color: var(--astryx-accent);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(8, 102, 255, 0.22);
+}
+
+.astryx-btn-primary:hover:not(:disabled) {
+  background-color: var(--astryx-accent-hover);
+  box-shadow: 0 4px 10px rgba(8, 102, 255, 0.28);
+}
+
+.astryx-btn-secondary {
+  background-color: var(--astryx-surface-pill);
+  color: var(--astryx-text-primary);
+  border: 1px solid var(--astryx-border-subtle);
+}
+
+.astryx-btn-secondary:hover:not(:disabled) {
+  background-color: #e4e6eb;
+}
+
+.astryx-input {
+  width: 100%;
+  border: 1px solid var(--astryx-border-input);
+  border-radius: 10px;
+  background-color: var(--astryx-surface-muted);
+  color: var(--astryx-text-primary);
+  padding: 0.6875rem 0.875rem;
+  font-weight: 500;
+  font-size: 0.875rem;
+  outline: none;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.astryx-input:focus {
+  background-color: #ffffff;
+  border-color: var(--astryx-accent);
+  box-shadow: 0 0 0 3px rgba(8, 102, 255, 0.15);
+}
+
+@keyframes astryx-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes astryx-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-astryx-in {
+  animation: astryx-fade-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-astryx-toast {
+  animation: astryx-toast-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-astryx-in,
+  .animate-astryx-toast {
+    animation: none;
+  }
+  .astryx-btn,
+  .astryx-card,
+  .astryx-input {
+    transition: none;
+  }
 }
 
 @media print {
