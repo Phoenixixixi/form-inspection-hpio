@@ -28,14 +28,25 @@ export async function POST(request: Request) {
       );
     }
 
-    const targetSession = (session || 'PAGI').toString().toUpperCase();
+    const rawSession = (session || 'PAGI_1').toString().toUpperCase().trim();
+    const targetSession =
+      rawSession === 'PAGI' ? 'PAGI_1' : rawSession === 'SIANG' ? 'SIANG_1' : rawSession;
 
-    if (targetSession !== 'PAGI' && targetSession !== 'SIANG') {
+    const validSessions = ['PAGI_1', 'PAGI_2', 'SIANG_1', 'SIANG_2'];
+    if (!validSessions.includes(targetSession)) {
       return NextResponse.json(
-        { success: false, error: 'Sesi harus bernilai PAGI atau SIANG' },
+        { success: false, error: 'Sesi harus bernilai PAGI_1, PAGI_2, SIANG_1, atau SIANG_2' },
         { status: 400 }
       );
     }
+
+    const sessionLabelMap: Record<string, string> = {
+      PAGI_1: 'Pagi #1',
+      PAGI_2: 'Pagi #2',
+      SIANG_1: 'Siang #1',
+      SIANG_2: 'Siang #2',
+    };
+    const targetSessionLabel = sessionLabelMap[targetSession] || targetSession;
 
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
@@ -43,11 +54,19 @@ export async function POST(request: Request) {
 
     // Perform database writes in transaction with duplicate check
     const savedInspections = await prisma.$transaction(async (tx) => {
-      // 1. CEK DUPLIKASI SESI: Cegah submit sesi yang sama lebih dari 1 kali dalam 1 hari
+      // 1. CEK DUPLIKASI SESI: Cegah submit slot sesi yang sama lebih dari 1 kali dalam 1 hari
+      // (Masing-masing shift Pagi & Siang memiliki 2x inspeksi: #1 dan #2)
+      const legacyMatches =
+        targetSession === 'PAGI_1'
+          ? ['PAGI_1', 'PAGI']
+          : targetSession === 'SIANG_1'
+            ? ['SIANG_1', 'SIANG']
+            : [targetSession];
+
       const existingSessionCount = await tx.inspections.count({
         where: {
           station_id,
-          session: targetSession,
+          session: { in: legacyMatches },
           inspected_at: {
             gte: startOfDay,
             lte: endOfDay,
@@ -57,7 +76,7 @@ export async function POST(request: Request) {
 
       if (existingSessionCount > 0) {
         throw new Error(
-          `Sesi ${targetSession} untuk stasiun ini sudah pernah disubmit hari ini! Tidak dapat mengirim sesi yang sama dua kali.`
+          `Sesi ${targetSessionLabel} untuk stasiun ini sudah pernah disubmit hari ini! Tidak dapat mengirim sesi yang sama dua kali.`
         );
       }
 
@@ -90,11 +109,15 @@ export async function POST(request: Request) {
             evidence_photo: evidence_photo.trim(),
             inspected_at: now,
             inspection_items: {
-              create: (rInsp.items || []).map((itm: any) => ({
-                item_id: itm.item_id || null,
-                status: itm.status || 'NORMAL',
-                notes: itm.notes ? itm.notes.trim() : null,
-              })),
+              create: (rInsp.items || []).map((itm: any) => {
+                const isAbnormal = (itm.status || 'NORMAL') === 'ABNORMAL';
+                return {
+                  item_id: itm.item_id || null,
+                  status: itm.status || 'NORMAL',
+                  abnormal_count: isAbnormal ? Math.max(1, Number(itm.abnormal_count) || 1) : null,
+                  notes: itm.notes ? itm.notes.trim() : null,
+                };
+              }),
             },
           },
           include: {
@@ -124,7 +147,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      message: `Seluruh data inspeksi Sesi ${targetSession} berhasil disimpan ke database`,
+      message: `Seluruh data inspeksi Sesi ${targetSessionLabel} berhasil disimpan ke database`,
       savedCount: savedInspections.length,
       inspections: savedInspections,
     });

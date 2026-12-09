@@ -50,7 +50,31 @@ interface Room {
 interface Item {
   id: string;
   name: string;
+  total_devices?: number;
 }
+
+type InspectionSession = 'PAGI_1' | 'PAGI_2' | 'SIANG_1' | 'SIANG_2';
+
+const SESSION_ORDER: InspectionSession[] = ['PAGI_1', 'PAGI_2', 'SIANG_1', 'SIANG_2'];
+
+const SESSION_META: Record<
+  InspectionSession,
+  { label: string; shortLabel: string; shift: 'PAGI' | 'SIANG'; round: 1 | 2 }
+> = {
+  PAGI_1: { label: 'Pagi #1', shortLabel: 'Pagi 1', shift: 'PAGI', round: 1 },
+  PAGI_2: { label: 'Pagi #2', shortLabel: 'Pagi 2', shift: 'PAGI', round: 2 },
+  SIANG_1: { label: 'Siang #1', shortLabel: 'Siang 1', shift: 'SIANG', round: 1 },
+  SIANG_2: { label: 'Siang #2', shortLabel: 'Siang 2', shift: 'SIANG', round: 2 },
+};
+
+const normalizeDbSession = (raw?: string | null): InspectionSession => {
+  const s = (raw || 'PAGI_1').toUpperCase().trim();
+  if (s === 'PAGI' || s === 'PAGI_1') return 'PAGI_1';
+  if (s === 'PAGI_2') return 'PAGI_2';
+  if (s === 'SIANG' || s === 'SIANG_1' || s === 'SORE') return 'SIANG_1';
+  if (s === 'SIANG_2') return 'SIANG_2';
+  return 'PAGI_1';
+};
 
 interface Technician {
   id: string;
@@ -63,7 +87,7 @@ interface Technician {
 interface CompletedRoomInspection {
   room_id: string;
   room_name: string;
-  session: 'PAGI' | 'SIANG';
+  session: InspectionSession;
   has_climate: boolean;
   temperature?: number | null;
   humidity?: number | null;
@@ -71,6 +95,8 @@ interface CompletedRoomInspection {
     item_id: string;
     item_name: string;
     status: 'NORMAL' | 'ABNORMAL';
+    abnormal_count?: number | null;
+    notes?: string | null;
   }>;
 }
 
@@ -90,11 +116,11 @@ export default function TechnicianApp() {
   const [selectedTechnicianName, setSelectedTechnicianName] = useState('');
   const [selectedStationId, setSelectedStationId] = useState('');
   const [isSessionStarted, setIsSessionStarted] = useState(false);
-  const [activeSession, setActiveSession] = useState<'PAGI' | 'SIANG'>('PAGI');
+  const [activeSession, setActiveSession] = useState<InspectionSession>('PAGI_1');
 
   useEffect(() => {
     if (new Date().getHours() >= 12) {
-      setActiveSession('SIANG');
+      setActiveSession('SIANG_1');
     }
   }, []);
 
@@ -106,19 +132,34 @@ export default function TechnicianApp() {
   const [tempInput, setTempInput] = useState<string>('21.5');
   const [humInput, setHumInput] = useState<string>('55.0');
   const [itemStatuses, setItemStatuses] = useState<Record<string, 'NORMAL' | 'ABNORMAL'>>({});
+  const [itemAbnormalDetails, setItemAbnormalDetails] = useState<
+    Record<string, { abnormal_count: string; notes: string }>
+  >({});
 
   // Step 4: Station Aggregation State
   const [completedRooms, setCompletedRooms] = useState<CompletedRoomInspection[]>([]);
-  const [pagiNotes, setPagiNotes] = useState<string>('');
-  const [siangNotes, setSiangNotes] = useState<string>('');
-  const [pagiPhoto, setPagiPhoto] = useState<SessionPhotoState | null>(null);
-  const [siangPhoto, setSiangPhoto] = useState<SessionPhotoState | null>(null);
+  const [sessionNotes, setSessionNotes] = useState<Record<InspectionSession, string>>({
+    PAGI_1: '',
+    PAGI_2: '',
+    SIANG_1: '',
+    SIANG_2: '',
+  });
+  const [sessionPhotos, setSessionPhotos] = useState<
+    Record<InspectionSession, SessionPhotoState | null>
+  >({
+    PAGI_1: null,
+    PAGI_2: null,
+    SIANG_1: null,
+    SIANG_2: null,
+  });
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [submittedSessions, setSubmittedSessions] = useState<{ PAGI: boolean; SIANG: boolean }>({
-    PAGI: false,
-    SIANG: false,
+  const [submittedSessions, setSubmittedSessions] = useState<Record<InspectionSession, boolean>>({
+    PAGI_1: false,
+    PAGI_2: false,
+    SIANG_1: false,
+    SIANG_2: false,
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionSuccess, setSubmissionSuccess] = useState<any | null>(null);
@@ -179,7 +220,7 @@ export default function TechnicianApp() {
           .map((insp: any) => ({
             room_id: insp.room_id,
             room_name: insp.room?.name || 'Ruangan',
-            session: (insp.session as 'PAGI' | 'SIANG') || 'PAGI',
+            session: normalizeDbSession(insp.session),
             has_climate: insp.temperature !== null,
             temperature: insp.temperature ? Number(insp.temperature) : null,
             humidity: insp.humidity ? Number(insp.humidity) : null,
@@ -187,44 +228,70 @@ export default function TechnicianApp() {
               item_id: itm.item_id || '',
               item_name: itm.item?.name || 'Item',
               status: itm.status || 'NORMAL',
+              abnormal_count: itm.abnormal_count ?? null,
+              notes: itm.notes ?? null,
             })),
           }));
 
         const map = new Map<string, CompletedRoomInspection>();
         dbCompleted.forEach((item) => map.set(`${item.room_id}_${item.session}`, item));
-        localDrafts.forEach((item) => map.set(`${item.room_id}_${item.session || 'PAGI'}`, item));
+        localDrafts.forEach((item) => {
+          const sess = normalizeDbSession(item.session);
+          map.set(`${item.room_id}_${sess}`, { ...item, session: sess });
+        });
 
         const merged = Array.from(map.values());
         setCompletedRooms(merged);
         localStorage.setItem(`hpio_progress_${stationId}_${todayKey}`, JSON.stringify(merged));
 
-        const hasPagi = data.inspections.some((i: any) => i.session === 'PAGI');
-        const hasSiang = data.inspections.some((i: any) => i.session === 'SIANG');
-        setSubmittedSessions({ PAGI: hasPagi, SIANG: hasSiang });
+        const nextSubmitted: Record<InspectionSession, boolean> = {
+          PAGI_1: false,
+          PAGI_2: false,
+          SIANG_1: false,
+          SIANG_2: false,
+        };
+        const nextNotes: Record<InspectionSession, string> = {
+          PAGI_1: '',
+          PAGI_2: '',
+          SIANG_1: '',
+          SIANG_2: '',
+        };
+        const nextPhotos: Record<InspectionSession, SessionPhotoState | null> = {
+          PAGI_1: null,
+          PAGI_2: null,
+          SIANG_1: null,
+          SIANG_2: null,
+        };
 
-        const existingPagiNote = data.inspections.find(
-          (i: any) => i.session === 'PAGI' && i.notes && i.notes.trim().length > 0
-        )?.notes;
-        if (existingPagiNote) setPagiNotes(existingPagiNote);
+        SESSION_ORDER.forEach((sess) => {
+          const matched = data.inspections.filter(
+            (i: any) => normalizeDbSession(i.session) === sess
+          );
+          nextSubmitted[sess] = matched.length > 0;
+          const noteRow = matched.find((i: any) => i.notes && i.notes.trim().length > 0);
+          if (noteRow) nextNotes[sess] = noteRow.notes;
+          const photoRow = matched.find((i: any) => i.evidence_photo);
+          if (photoRow) {
+            nextPhotos[sess] = {
+              uploadedUrl: photoRow.evidence_photo,
+              previewUrl: photoRow.evidence_photo,
+            };
+          }
+        });
 
-        const existingSiangNote = data.inspections.find(
-          (i: any) => i.session === 'SIANG' && i.notes && i.notes.trim().length > 0
-        )?.notes;
-        if (existingSiangNote) setSiangNotes(existingSiangNote);
-
-        const existingPagiPhoto = data.inspections.find(
-          (i: any) => i.session === 'PAGI' && i.evidence_photo
-        )?.evidence_photo;
-        if (existingPagiPhoto) {
-          setPagiPhoto({ uploadedUrl: existingPagiPhoto, previewUrl: existingPagiPhoto });
-        }
-
-        const existingSiangPhoto = data.inspections.find(
-          (i: any) => i.session === 'SIANG' && i.evidence_photo
-        )?.evidence_photo;
-        if (existingSiangPhoto) {
-          setSiangPhoto({ uploadedUrl: existingSiangPhoto, previewUrl: existingSiangPhoto });
-        }
+        setSubmittedSessions(nextSubmitted);
+        setSessionNotes((prev) => ({
+          PAGI_1: nextNotes.PAGI_1 || prev.PAGI_1,
+          PAGI_2: nextNotes.PAGI_2 || prev.PAGI_2,
+          SIANG_1: nextNotes.SIANG_1 || prev.SIANG_1,
+          SIANG_2: nextNotes.SIANG_2 || prev.SIANG_2,
+        }));
+        setSessionPhotos((prev) => ({
+          PAGI_1: nextPhotos.PAGI_1 || prev.PAGI_1,
+          PAGI_2: nextPhotos.PAGI_2 || prev.PAGI_2,
+          SIANG_1: nextPhotos.SIANG_1 || prev.SIANG_1,
+          SIANG_2: nextPhotos.SIANG_2 || prev.SIANG_2,
+        }));
         return;
       }
     } catch (err) {
@@ -289,10 +356,13 @@ export default function TechnicianApp() {
     setCurrentInspectingRoom(room);
 
     const initialItemMap: Record<string, 'NORMAL' | 'ABNORMAL'> = {};
+    const initialAbnormalDetails: Record<string, { abnormal_count: string; notes: string }> = {};
     (room.items || []).forEach((itm) => {
       initialItemMap[itm.id] = 'NORMAL';
+      initialAbnormalDetails[itm.id] = { abnormal_count: '1', notes: '' };
     });
     setItemStatuses(initialItemMap);
+    setItemAbnormalDetails(initialAbnormalDetails);
 
     const isStationArea = room.name.trim().toLowerCase() === 'station area';
     if (!isStationArea) {
@@ -309,6 +379,12 @@ export default function TechnicianApp() {
       ...prev,
       [itemId]: status,
     }));
+    if (status === 'ABNORMAL') {
+      setItemAbnormalDetails((prev) => ({
+        ...prev,
+        [itemId]: prev[itemId] || { abnormal_count: '1', notes: '' },
+      }));
+    }
   };
 
   const handleSaveRoomInspection = (e: React.FormEvent) => {
@@ -335,11 +411,37 @@ export default function TechnicianApp() {
       }
     }
 
-    const itemsPayload = (currentInspectingRoom.items || []).map((itm) => ({
-      item_id: itm.id,
-      item_name: itm.name,
-      status: itemStatuses[itm.id] || 'NORMAL',
-    }));
+    // Validasi detail abnormal jika ada perangkat berstatus ABNORMAL
+    for (const itm of currentInspectingRoom.items || []) {
+      if (itemStatuses[itm.id] === 'ABNORMAL') {
+        const detail = itemAbnormalDetails[itm.id];
+        const count = parseInt(detail?.abnormal_count || '0', 10);
+        if (isNaN(count) || count < 1) {
+          showAlert('error', `Jumlah abnormal untuk "${itm.name}" minimal 1 unit.`);
+          return;
+        }
+        if (!detail?.notes || !detail.notes.trim()) {
+          showAlert(
+            'error',
+            `Catatan (nomor/letak perangkat) untuk "${itm.name}" wajib diisi saat status ABNORMAL.`
+          );
+          return;
+        }
+      }
+    }
+
+    const itemsPayload = (currentInspectingRoom.items || []).map((itm) => {
+      const status = itemStatuses[itm.id] || 'NORMAL';
+      const detail = itemAbnormalDetails[itm.id];
+      return {
+        item_id: itm.id,
+        item_name: itm.name,
+        status,
+        abnormal_count:
+          status === 'ABNORMAL' ? Math.max(1, parseInt(detail?.abnormal_count || '1', 10)) : null,
+        notes: status === 'ABNORMAL' ? detail?.notes?.trim() || null : null,
+      };
+    });
 
     const completed: CompletedRoomInspection = {
       room_id: currentInspectingRoom.id,
@@ -371,7 +473,7 @@ export default function TechnicianApp() {
 
     showAlert(
       'success',
-      `Inspeksi "${currentInspectingRoom.name}" (${activeSession === 'PAGI' ? 'Sesi Pagi' : 'Sesi Siang'}) berhasil dicatat.`
+      `Inspeksi "${currentInspectingRoom.name}" (Sesi ${SESSION_META[activeSession].label}) berhasil dicatat.`
     );
     setCurrentInspectingRoom(null);
   };
@@ -410,11 +512,10 @@ export default function TechnicianApp() {
         optimizedSize: optimized.optimizedSize,
       };
 
-      if (activeSession === 'PAGI') {
-        setPagiPhoto(photoState);
-      } else {
-        setSiangPhoto(photoState);
-      }
+      setSessionPhotos((prev) => ({
+        ...prev,
+        [activeSession]: photoState,
+      }));
 
       showAlert(
         'success',
@@ -431,11 +532,10 @@ export default function TechnicianApp() {
   };
 
   const handleRemovePhoto = () => {
-    if (activeSession === 'PAGI') {
-      setPagiPhoto(null);
-    } else {
-      setSiangPhoto(null);
-    }
+    setSessionPhotos((prev) => ({
+      ...prev,
+      [activeSession]: null,
+    }));
   };
 
   // Submit full station inspection
@@ -443,12 +543,13 @@ export default function TechnicianApp() {
     if (!currentStation) return;
     const totalRooms = currentStation.rooms?.length || 0;
     const sessionCompletedRooms = completedRooms.filter((r) => r.session === activeSession);
-    const activePhoto = activeSession === 'PAGI' ? pagiPhoto : siangPhoto;
+    const activePhoto = sessionPhotos[activeSession];
+    const sessionLabel = SESSION_META[activeSession].label;
 
     if (submittedSessions[activeSession]) {
       showAlert(
         'error',
-        `Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} sudah pernah disubmit hari ini dan terkunci.`
+        `Sesi ${sessionLabel} sudah pernah disubmit hari ini dan terkunci.`
       );
       return;
     }
@@ -456,7 +557,7 @@ export default function TechnicianApp() {
     if (totalRooms === 0 || sessionCompletedRooms.length < totalRooms) {
       showAlert(
         'error',
-        `Submit sesi hanya dapat dikirim jika seluruh ruangan (${sessionCompletedRooms.length}/${totalRooms}) pada Sesi ${activeSession} sudah selesai diinspeksi.`
+        `Submit sesi hanya dapat dikirim jika seluruh ruangan (${sessionCompletedRooms.length}/${totalRooms}) pada Sesi ${sessionLabel} sudah selesai diinspeksi.`
       );
       return;
     }
@@ -464,12 +565,12 @@ export default function TechnicianApp() {
     if (!activePhoto?.uploadedUrl) {
       showAlert(
         'error',
-        `Foto bukti inspeksi Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} wajib diupload sebelum submit.`
+        `Foto bukti inspeksi Sesi ${sessionLabel} wajib diupload sebelum submit.`
       );
       return;
     }
 
-    const currentNote = activeSession === 'PAGI' ? pagiNotes : siangNotes;
+    const currentNote = sessionNotes[activeSession] || '';
 
     try {
       setIsSubmitting(true);
@@ -489,7 +590,8 @@ export default function TechnicianApp() {
           items: r.items.map((i) => ({
             item_id: i.item_id,
             status: i.status,
-            notes: null,
+            abnormal_count: i.status === 'ABNORMAL' ? i.abnormal_count ?? 1 : null,
+            notes: i.status === 'ABNORMAL' ? i.notes || null : null,
           })),
         })),
       };
@@ -515,7 +617,7 @@ export default function TechnicianApp() {
         });
         showAlert(
           'success',
-          `Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} beserta foto bukti berhasil disimpan ke server.`
+          `Sesi ${sessionLabel} beserta foto bukti berhasil disimpan ke server.`
         );
         await loadStationProgress(currentStation.id);
       } else {
@@ -530,7 +632,8 @@ export default function TechnicianApp() {
 
   const handleUpdateSessionNotes = async () => {
     if (!currentStation) return;
-    const currentNote = activeSession === 'PAGI' ? pagiNotes : siangNotes;
+    const currentNote = sessionNotes[activeSession] || '';
+    const sessionLabel = SESSION_META[activeSession].label;
 
     try {
       setIsSubmitting(true);
@@ -548,7 +651,7 @@ export default function TechnicianApp() {
       if (data.success) {
         showAlert(
           'success',
-          `Catatan utama Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} berhasil diperbarui.`
+          `Catatan utama Sesi ${sessionLabel} berhasil diperbarui.`
         );
       } else {
         showAlert('error', data.error || 'Gagal memperbarui catatan utama');
@@ -564,11 +667,9 @@ export default function TechnicianApp() {
     setIsSessionStarted(false);
     setCurrentInspectingRoom(null);
     setCompletedRooms([]);
-    setPagiNotes('');
-    setSiangNotes('');
-    setPagiPhoto(null);
-    setSiangPhoto(null);
-    setSubmittedSessions({ PAGI: false, SIANG: false });
+    setSessionNotes({ PAGI_1: '', PAGI_2: '', SIANG_1: '', SIANG_2: '' });
+    setSessionPhotos({ PAGI_1: null, PAGI_2: null, SIANG_1: null, SIANG_2: null });
+    setSubmittedSessions({ PAGI_1: false, PAGI_2: false, SIANG_1: false, SIANG_2: false });
     setSubmissionSuccess(null);
   };
 
@@ -586,7 +687,8 @@ export default function TechnicianApp() {
     );
   }
 
-  const activePhoto = activeSession === 'PAGI' ? pagiPhoto : siangPhoto;
+  const activePhoto = sessionPhotos[activeSession];
+  const activeSessionMeta = SESSION_META[activeSession];
 
   return (
     <div className="min-h-screen bg-[#F0F2F5] text-[#1C1E21] pb-20">
@@ -648,10 +750,10 @@ export default function TechnicianApp() {
             <div className="space-y-1">
               <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F4EA] text-[#1E8E3E] text-[11px] font-semibold px-3 py-1">
                 <CheckCircle2 className="w-3 h-3" />
-                Tersimpan • Sesi {submissionSuccess.session || 'PAGI'}
+                Tersimpan • Sesi {SESSION_META[normalizeDbSession(submissionSuccess.session)].label}
               </span>
               <h2 className="text-lg font-bold text-[#1C1E21] pt-1">
-                Inspeksi Sesi {submissionSuccess.session === 'SIANG' ? 'Siang' : 'Pagi'} Selesai
+                Inspeksi Sesi {SESSION_META[normalizeDbSession(submissionSuccess.session)].label} Selesai
               </h2>
               <p className="text-xs text-[#65676B]">
                 Data inspeksi stasiun <span className="font-semibold text-[#1C1E21]">{submissionSuccess.stationName}</span> beserta foto bukti telah tersimpan.
@@ -676,12 +778,12 @@ export default function TechnicianApp() {
               <div className="flex justify-between">
                 <span className="text-[#65676B]">Sesi</span>
                 <span className="text-[#1C1E21] font-semibold inline-flex items-center gap-1">
-                  {submissionSuccess.session === 'SIANG' ? (
+                  {SESSION_META[normalizeDbSession(submissionSuccess.session)].shift === 'SIANG' ? (
                     <Sunset className="w-3.5 h-3.5 text-[#D97706]" />
                   ) : (
                     <Sun className="w-3.5 h-3.5 text-[#D97706]" />
                   )}
-                  {submissionSuccess.session === 'SIANG' ? 'Inspeksi Siang' : 'Inspeksi Pagi'}
+                  Inspeksi {SESSION_META[normalizeDbSession(submissionSuccess.session)].label}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -699,16 +801,30 @@ export default function TechnicianApp() {
             </div>
 
             <div className="space-y-2 pt-1">
-              {submissionSuccess.session === 'PAGI' && (
+              {submissionSuccess.session !== 'SIANG_2' && (
                 <button
                   onClick={() => {
-                    setActiveSession('SIANG');
+                    const curr = normalizeDbSession(submissionSuccess.session);
+                    const nextIdx = Math.min(SESSION_ORDER.length - 1, SESSION_ORDER.indexOf(curr) + 1);
+                    setActiveSession(SESSION_ORDER[nextIdx]);
                     setSubmissionSuccess(null);
                   }}
                   className="w-full astryx-btn astryx-btn-primary text-xs py-3 gap-2"
                 >
                   <Sunset className="w-4 h-4" />
-                  <span>Lanjut ke Inspeksi Siang</span>
+                  <span>
+                    Lanjut ke{' '}
+                    {
+                      SESSION_META[
+                        SESSION_ORDER[
+                          Math.min(
+                            SESSION_ORDER.length - 1,
+                            SESSION_ORDER.indexOf(normalizeDbSession(submissionSuccess.session)) + 1
+                          )
+                        ]
+                      ].label
+                    }
+                  </span>
                 </button>
               )}
               <button
@@ -853,9 +969,7 @@ export default function TechnicianApp() {
             {/* ============================================================ */}
             {!currentInspectingRoom && (() => {
               const allStationRooms = currentStation?.rooms || [];
-              const pagiRooms = completedRooms.filter((cr) => cr.session === 'PAGI');
-              const siangRooms = completedRooms.filter((cr) => cr.session === 'SIANG');
-              const activeDoneRooms = activeSession === 'PAGI' ? pagiRooms : siangRooms;
+              const activeDoneRooms = completedRooms.filter((cr) => cr.session === activeSession);
 
               const uncompletedRooms = allStationRooms.filter(
                 (room) => !activeDoneRooms.some((cr) => cr.room_id === room.id)
@@ -871,62 +985,56 @@ export default function TechnicianApp() {
 
               return (
                 <div className="space-y-3.5">
-                  {/* Segmented Session Selector */}
+                  {/* Segmented Session Selector (Pagi 2x, Siang 2x) */}
                   <div className="astryx-card p-2.5 space-y-2">
                     <div className="flex items-center justify-between text-[11px] font-medium text-[#65676B] px-1">
                       <span className="flex items-center gap-1.5">
                         <Clock className="w-3.5 h-3.5" />
-                        <span>Sesi Inspeksi Hari Ini (2x Sehari)</span>
+                        <span>Jadwal Inspeksi (2x/Shift)</span>
                       </span>
                       <span className="text-[10px] text-[#0866FF] font-semibold bg-[#E7F3FF] px-2 py-0.5 rounded-full">
-                        Catatan & Foto Tiap Sesi
+                        Pagi 2x • Siang 2x
                       </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-1.5 bg-[#F2F4F7] p-1 rounded-xl">
-                      <button
-                        type="button"
-                        onClick={() => setActiveSession('PAGI')}
-                        className={`astryx-btn py-2 px-3 rounded-lg text-xs gap-1.5 ${
-                          activeSession === 'PAGI'
-                            ? 'bg-white text-[#0866FF] shadow-sm'
-                            : 'bg-transparent text-[#65676B] hover:text-[#1C1E21]'
-                        }`}
-                      >
-                        <Sun className="w-3.5 h-3.5" />
-                        <span>Pagi</span>
-                        {submittedSessions.PAGI ? (
-                          <span className="text-[10px] bg-[#E6F4EA] text-[#1E8E3E] px-1.5 py-0.5 rounded-md font-semibold">
-                            Terkirim
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-semibold">
-                            ({pagiRooms.length}/{allStationRooms.length})
-                          </span>
-                        )}
-                      </button>
+                      {SESSION_ORDER.map((sess) => {
+                        const meta = SESSION_META[sess];
+                        const sessCount = completedRooms.filter((cr) => cr.session === sess).length;
+                        const isSubmitted = submittedSessions[sess];
+                        const isActive = activeSession === sess;
 
-                      <button
-                        type="button"
-                        onClick={() => setActiveSession('SIANG')}
-                        className={`astryx-btn py-2 px-3 rounded-lg text-xs gap-1.5 ${
-                          activeSession === 'SIANG'
-                            ? 'bg-white text-[#0866FF] shadow-sm'
-                            : 'bg-transparent text-[#65676B] hover:text-[#1C1E21]'
-                        }`}
-                      >
-                        <Sunset className="w-3.5 h-3.5" />
-                        <span>Siang</span>
-                        {submittedSessions.SIANG ? (
-                          <span className="text-[10px] bg-[#E6F4EA] text-[#1E8E3E] px-1.5 py-0.5 rounded-md font-semibold">
-                            Terkirim
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-semibold">
-                            ({siangRooms.length}/{allStationRooms.length})
-                          </span>
-                        )}
-                      </button>
+                        return (
+                          <button
+                            key={sess}
+                            type="button"
+                            onClick={() => setActiveSession(sess)}
+                            className={`astryx-btn py-2 px-2.5 rounded-lg text-xs gap-1.5 justify-between ${
+                              isActive
+                                ? 'bg-white text-[#0866FF] shadow-sm'
+                                : 'bg-transparent text-[#65676B] hover:text-[#1C1E21]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5">
+                              {meta.shift === 'PAGI' ? (
+                                <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              ) : (
+                                <Sunset className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                              )}
+                              <span className="font-semibold">{meta.label}</span>
+                            </span>
+                            {isSubmitted ? (
+                              <span className="text-[10px] bg-[#E6F4EA] text-[#1E8E3E] px-1.5 py-0.5 rounded-md font-semibold">
+                                Terkirim
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-semibold opacity-80">
+                                ({sessCount}/{allStationRooms.length})
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -937,7 +1045,7 @@ export default function TechnicianApp() {
                       className="w-full astryx-btn astryx-btn-primary py-3 px-4 text-sm gap-2"
                     >
                       <Camera className="w-4 h-4" />
-                      <span>Scan QR Ruangan (Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'})</span>
+                      <span>Scan QR Ruangan ({activeSessionMeta.label})</span>
                     </button>
 
                     <p className="text-[11px] text-[#65676B] text-center">
@@ -947,7 +1055,7 @@ export default function TechnicianApp() {
                     <div className="pt-2.5 border-t border-[#E4E6EB] space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-[#65676B] font-medium">
-                          Progres Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
+                          Progres Sesi {activeSessionMeta.label}
                         </span>
                         <span className="text-[#1C1E21] font-bold">
                           {doneRooms.length} / {allStationRooms.length} Ruangan ({progressPercent}%)
@@ -976,9 +1084,16 @@ export default function TechnicianApp() {
                     <div className="space-y-2">
                       {uncompletedRooms.length > 0 ? (
                         uncompletedRooms.map((room) => {
-                          const otherSession = activeSession === 'PAGI' ? 'SIANG' : 'PAGI';
+                          const sameShiftOtherRound: InspectionSession =
+                            activeSession === 'PAGI_1'
+                              ? 'PAGI_2'
+                              : activeSession === 'PAGI_2'
+                                ? 'PAGI_1'
+                                : activeSession === 'SIANG_1'
+                                  ? 'SIANG_2'
+                                  : 'SIANG_1';
                           const isOtherDone = completedRooms.some(
-                            (cr) => cr.room_id === room.id && cr.session === otherSession
+                            (cr) => cr.room_id === room.id && cr.session === sameShiftOtherRound
                           );
 
                           return (
@@ -992,7 +1107,7 @@ export default function TechnicianApp() {
                                   {isOtherDone && (
                                     <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#1E8E3E] bg-[#E6F4EA] px-1.5 py-0.5 rounded-md shrink-0">
                                       <CheckCircle2 className="w-3 h-3" />
-                                      {otherSession}
+                                      {SESSION_META[sameShiftOtherRound].label}
                                     </span>
                                   )}
                                 </div>
@@ -1020,7 +1135,7 @@ export default function TechnicianApp() {
                         <div className="p-3.5 bg-[#E6F4EA] rounded-xl text-center space-y-1">
                           <CheckCircle2 className="w-5 h-5 text-[#1E8E3E] mx-auto" />
                           <p className="text-xs font-bold text-[#137333]">
-                            Semua Ruangan Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} Selesai
+                            Semua Ruangan Sesi {activeSessionMeta.label} Selesai
                           </p>
                           <p className="text-[11px] text-[#1E8E3E]">
                             Unggah foto bukti inspeksi dan lengkapi catatan di bawah untuk mengirim.
@@ -1098,7 +1213,7 @@ export default function TechnicianApp() {
                         })
                       ) : (
                         <div className="p-3 bg-[#F7F8FA] border border-dashed border-[#DADDE1] rounded-xl text-center text-xs text-[#65676B]">
-                          Belum ada ruangan yang selesai diinspeksi pada Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}.
+                          Belum ada ruangan yang selesai diinspeksi pada Sesi {activeSessionMeta.label}.
                         </div>
                       )}
                     </div>
@@ -1109,12 +1224,12 @@ export default function TechnicianApp() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
-                          {activeSession === 'PAGI' ? (
+                          {activeSessionMeta.shift === 'PAGI' ? (
                             <Sun className="w-3 h-3" />
                           ) : (
                             <Sunset className="w-3 h-3" />
                           )}
-                          Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
+                          Sesi {activeSessionMeta.label}
                         </span>
                       </div>
                       {submittedSessions[activeSession] ? (
@@ -1132,7 +1247,7 @@ export default function TechnicianApp() {
 
                     <div>
                       <h3 className="font-bold text-sm text-[#1C1E21]">
-                        Submit Sesi Inspeksi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
+                        Submit Sesi Inspeksi {activeSessionMeta.label}
                       </h3>
                       <p className="text-[11px] text-[#65676B] mt-0.5">
                         Wajib menyertakan foto bukti inspeksi dan catatan utama sesi.
@@ -1145,7 +1260,7 @@ export default function TechnicianApp() {
                           <CheckCircle2 className="w-4 h-4 text-[#1E8E3E] shrink-0 mt-0.5" />
                           <div className="text-xs">
                             <p className="font-bold text-[#137333]">
-                              Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} Telah Disubmit
+                              Sesi {activeSessionMeta.label} Telah Disubmit
                             </p>
                             <p className="text-[#1E8E3E] text-[11px] mt-0.5">
                               Data ruangan, foto bukti, dan catatan utama telah tersimpan di database.
@@ -1169,13 +1284,14 @@ export default function TechnicianApp() {
                           </label>
                           <textarea
                             rows={3}
-                            value={activeSession === 'PAGI' ? pagiNotes : siangNotes}
+                            value={sessionNotes[activeSession] || ''}
                             onChange={(e) =>
-                              activeSession === 'PAGI'
-                                ? setPagiNotes(e.target.value)
-                                : setSiangNotes(e.target.value)
+                              setSessionNotes((prev) => ({
+                                ...prev,
+                                [activeSession]: e.target.value,
+                              }))
                             }
-                            placeholder={`Tuliskan catatan utama Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'}...`}
+                            placeholder={`Tuliskan catatan utama Sesi ${activeSessionMeta.label}...`}
                             className="astryx-input text-xs"
                           />
                           <div className="flex gap-2">
@@ -1188,14 +1304,32 @@ export default function TechnicianApp() {
                               <Edit3 className="w-3.5 h-3.5" />
                               <span>{isSubmitting ? 'Menyimpan...' : 'Perbarui Catatan'}</span>
                             </button>
-                            {activeSession === 'PAGI' && (
+                            {activeSession !== 'SIANG_2' && (
                               <button
                                 type="button"
-                                onClick={() => setActiveSession('SIANG')}
+                                onClick={() => {
+                                  const nextIdx = Math.min(
+                                    SESSION_ORDER.length - 1,
+                                    SESSION_ORDER.indexOf(activeSession) + 1
+                                  );
+                                  setActiveSession(SESSION_ORDER[nextIdx]);
+                                }}
                                 className="flex-1 astryx-btn astryx-btn-secondary text-xs py-2.5 gap-1.5"
                               >
                                 <Sunset className="w-3.5 h-3.5" />
-                                <span>Buka Sesi Siang</span>
+                                <span>
+                                  Buka{' '}
+                                  {
+                                    SESSION_META[
+                                      SESSION_ORDER[
+                                        Math.min(
+                                          SESSION_ORDER.length - 1,
+                                          SESSION_ORDER.indexOf(activeSession) + 1
+                                        )
+                                      ]
+                                    ].label
+                                  }
+                                </span>
                               </button>
                             )}
                           </div>
@@ -1286,17 +1420,18 @@ export default function TechnicianApp() {
                         {/* Notes */}
                         <div>
                           <label className="block text-xs font-semibold text-[#1C1E21] mb-1">
-                            Catatan Utama Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} (Opsional)
+                            Catatan Utama Sesi {activeSessionMeta.label} (Opsional)
                           </label>
                           <textarea
                             rows={3}
-                            value={activeSession === 'PAGI' ? pagiNotes : siangNotes}
+                            value={sessionNotes[activeSession] || ''}
                             onChange={(e) =>
-                              activeSession === 'PAGI'
-                                ? setPagiNotes(e.target.value)
-                                : setSiangNotes(e.target.value)
+                              setSessionNotes((prev) => ({
+                                ...prev,
+                                [activeSession]: e.target.value,
+                              }))
                             }
-                            placeholder={`Contoh: Perangkat IT, temperatur dan kebersihan ruangan pada Sesi ${activeSession === 'PAGI' ? 'Pagi' : 'Siang'} berjalan normal...`}
+                            placeholder={`Contoh: Perangkat IT, temperatur dan kebersihan ruangan pada Sesi ${activeSessionMeta.label} berjalan normal...`}
                             className="astryx-input text-xs"
                           />
                         </div>
@@ -1316,7 +1451,7 @@ export default function TechnicianApp() {
                             <>
                               <Send className="w-4 h-4" />
                               <span>
-                                Submit Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'} ({doneRooms.length} Ruangan)
+                                Submit Sesi {activeSessionMeta.label} ({doneRooms.length} Ruangan)
                               </span>
                             </>
                           )}
@@ -1324,7 +1459,7 @@ export default function TechnicianApp() {
                       </div>
                     ) : (
                       <div className="bg-[#F7F8FA] border border-[#E4E6EB] rounded-xl p-3 text-center text-xs text-[#65676B]">
-                        Submit sesi {activeSession === 'PAGI' ? 'pagi' : 'siang'} tersedia setelah{' '}
+                        Submit sesi {activeSessionMeta.label} tersedia setelah{' '}
                         <span className="font-semibold text-[#1C1E21]">
                           seluruh ruangan ({doneRooms.length} / {allStationRooms.length})
                         </span>{' '}
@@ -1348,12 +1483,12 @@ export default function TechnicianApp() {
                         Form Ruangan
                       </span>
                       <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#B45309]">
-                        {activeSession === 'PAGI' ? (
+                        {activeSessionMeta.shift === 'PAGI' ? (
                           <Sun className="w-3 h-3" />
                         ) : (
                           <Sunset className="w-3 h-3" />
                         )}
-                        Sesi {activeSession === 'PAGI' ? 'Pagi' : 'Siang'}
+                        Sesi {activeSessionMeta.label}
                       </span>
                     </div>
                     <button
@@ -1484,6 +1619,58 @@ export default function TechnicianApp() {
                                   </button>
                                 </div>
                               </div>
+
+                              {!isNormal && (
+                                <div className="mt-3 pt-3 border-t border-[#FECACA] space-y-2.5 animate-astryx-in">
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-[#991B1B] mb-1">
+                                      Total Perangkat Abnormal
+                                      {itm.total_devices && itm.total_devices > 1
+                                        ? ` (dari ${itm.total_devices} unit terpasang)`
+                                        : ''}
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={itm.total_devices && itm.total_devices > 1 ? itm.total_devices : 999}
+                                      required
+                                      value={itemAbnormalDetails[itm.id]?.abnormal_count ?? '1'}
+                                      onChange={(e) =>
+                                        setItemAbnormalDetails((prev) => ({
+                                          ...prev,
+                                          [itm.id]: {
+                                            abnormal_count: e.target.value,
+                                            notes: prev[itm.id]?.notes || '',
+                                          },
+                                        }))
+                                      }
+                                      className="astryx-input text-xs font-semibold bg-white border-[#FCA5A5]"
+                                      placeholder="Masukkan jumlah unit abnormal..."
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-[#991B1B] mb-1">
+                                      Catatan (Nomor Perangkat / Letak Perangkat)
+                                    </label>
+                                    <textarea
+                                      rows={2}
+                                      required
+                                      value={itemAbnormalDetails[itm.id]?.notes || ''}
+                                      onChange={(e) =>
+                                        setItemAbnormalDetails((prev) => ({
+                                          ...prev,
+                                          [itm.id]: {
+                                            abnormal_count: prev[itm.id]?.abnormal_count || '1',
+                                            notes: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      className="astryx-input text-xs bg-white border-[#FCA5A5]"
+                                      placeholder="Contoh: TVM No. 03 mati / PIDS Peron 2 arah Jakarta blank"
+                                    />
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -1500,7 +1687,7 @@ export default function TechnicianApp() {
                       type="submit"
                       className="flex-1 astryx-btn astryx-btn-primary text-xs py-3"
                     >
-                      Simpan Inspeksi ({activeSession === 'PAGI' ? 'Pagi' : 'Siang'})
+                      Simpan Inspeksi ({activeSessionMeta.label})
                     </button>
                     <button
                       type="button"

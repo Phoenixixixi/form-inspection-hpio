@@ -436,6 +436,7 @@ model items {
   id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   room_id          String             @db.Uuid
   name             String             @db.VarChar(100)
+  total_devices    Int                @default(1)
   is_active        Boolean            @default(true)
   created_at       DateTime           @default(now()) @db.Timestamptz(6)
   room             rooms              @relation(fields: [room_id], references: [id], onDelete: Cascade)
@@ -446,6 +447,7 @@ model station_items {
   id               String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   station_id       String             @db.Uuid
   name             String             @db.VarChar(100)
+  total_devices    Int                @default(1)
   is_active        Boolean            @default(true)
   created_at       DateTime           @default(now()) @db.Timestamptz(6)
   station          stations           @relation(fields: [station_id], references: [id], onDelete: Cascade)
@@ -475,6 +477,7 @@ model inspection_items {
   item_id         String?        @db.Uuid
   station_item_id String?        @db.Uuid
   status          String         @db.VarChar(20)
+  abnormal_count  Int?
   notes           String?        @db.Text
   inspection      inspections    @relation(fields: [inspection_id], references: [id], onDelete: Cascade)
   item            items?         @relation(fields: [item_id], references: [id], onDelete: Cascade)
